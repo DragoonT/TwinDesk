@@ -226,6 +226,7 @@ class PhoneBridge extends EventEmitter {
 
   _stopAll(message) {
     if (this.kvm) this._kvmEnd(false); // before the control session goes: its button up and hover exit
+    this.views?.releaseAppPanel?.();
     if (this.control) this.control.stop();
     this.control = null;
     if (this.views) this.views.closeAll();
@@ -539,7 +540,10 @@ class PhoneBridge extends EventEmitter {
     if (!text || typeof text !== 'string') return;
     if (text === this.lastPhoneClip) return;
     this.lastPhoneClip = text;
-    this.server.inject({ t: T.CLIP, text });
+    const msg = { t: T.CLIP, text };
+    // To the clipboard pool on the bus, as the phone's own app sends it (#257); a plain peer: its route.
+    if (typeof this.server.receive === 'function') this.server.receive(msg);
+    else this.server.inject(msg);
   }
 
   // Install the full build over the phone's TwinDesk: settings and pairing stay (same app, same
@@ -768,7 +772,7 @@ class PhoneBridge extends EventEmitter {
     const d = this._display();
     if (!k || !d || !this.ctl) return;
     if (k.buttons) this.ctl.mouse(ACTION.MOVE, k.x, k.y, d.w, d.h, 0, k.buttons);
-    else this.ctl.mouse(ACTION.HOVER_MOVE, k.x, k.y, d.w, d.h, 0, 0);
+    else if ((this.getSettings().phone || {}).hover !== false) this.ctl.mouse(ACTION.HOVER_MOVE, k.x, k.y, d.w, d.h, 0, 0); // Phone › Hover (#330)
     this._pointer(true);
   }
 
@@ -899,7 +903,7 @@ class PhoneBridge extends EventEmitter {
     const base = { video: true, control: true, maxFps: 60, videoBitRate: (ph.bitrateMbps || 8) * 1000000, direct: !!ph.direct, lowLatency: !!ph.lowLatency };
     if (kind === 'camera') return { ...base, audio: false, stayAwake: true, flex: false, ...extra };
     if (kind === 'screen') return { ...base, audio: !!ph.sound, maxSize: ph.maxSize || 0, stayAwake: true, ...extra };
-    return { ...base, audio: false, flex: true, ...extra };
+    return { ...base, audio: false, flex: true, stayAwake: true, ...extra }; // an app window: the screen timeout doesn't end its display (#247)
   }
 
   async listCameras() {

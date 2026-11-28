@@ -27,12 +27,43 @@ const ACCOUNT = 'twindesk';
 const ROOT = path.join(__dirname, '..', '..'); // the app: linux/, shared/, linux-helper/
 const BIN = path.join(ROOT, 'linux-helper', 'bin', 'macshare-linuxhelper-multi');
 const BIN_ONE = path.join(ROOT, 'linux-helper', 'bin', 'macshare-linuxhelper');
+// What the helper and the machine node get as PATH. TWINDESK_FULLKVM_PATH (the NixOS module's unit sets it) goes first.
+const PATH = [process.env.TWINDESK_FULLKVM_PATH, '/usr/sbin:/usr/bin:/sbin:/bin'].filter(Boolean).join(':');
 const SEAT_MS = 1000;
 const MAX_LINE = 256 * 1024;
 // The helper's mouse-and-keyboard commands (linux-helper/src/main.c, its uinput branch).
-const ALLOWED = new Set(['ping', 'keepalive', 'kvmConfig', 'screens', 'capture', 'place', 'armReturn', 'inject', 'pen', 'touch', 'releaseAll', 'watchRelease', 'moveTo', 'info']);
+const ALLOWED = new Set(['ping', 'keepalive', 'kvmConfig', 'screens', 'capture', 'place', 'armReturn', 'inject', 'pen', 'touch', 'releaseAll', 'watchRelease', 'moveTo', 'info',
+  'dragCross']); // a file drag the user's helper caught on its strip (linux-helper/src/wlstrip.c)
 
 const log = (...a) => console.log('[fullkvm]', ...a);
+
+// Its own output, the last RING_MAX bytes (Debug › Logs › Full KVM service, docs/debug.md): systemd's
+// journal or OpenRC's log file is root's, so the user's app asks for it here (serviceLog), which reads
+// nothing from disk. Offsets count from the service's start; what's older than the ring is gone.
+const RING_MAX = 1024 * 1024;
+const PIECE = 128 * 1024;
+let ring = Buffer.alloc(0);
+let ringEnd = 0; // bytes written since start
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream);
+  stream.write = (chunk, ...rest) => {
+    try {
+      const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      ring = Buffer.concat([ring, b]);
+      if (ring.length > RING_MAX) ring = ring.subarray(ring.length - RING_MAX);
+      ringEnd += b.length;
+    } catch (_) { /* the log goes on */ }
+    return write(chunk, ...rest);
+  };
+}
+function serviceLog(msg) {
+  const start = ringEnd - ring.length;
+  let from = Number(msg.from);
+  if (!Number.isFinite(from) || from < start || from > ringEnd) from = start;
+  const len = Math.max(0, Math.min(PIECE, Number(msg.len) || PIECE, ringEnd - from));
+  const data = ring.subarray(from - start, from - start + len).toString('base64');
+  return { id: msg.id, ok: true, size: ringEnd, from, data };
+}
 
 function readConf() {
   try {
@@ -135,7 +166,7 @@ class Service {
     // The file mode already said who may connect; one client at a time, the newest wins.
     this._drop();
     const bin = fs.existsSync(BIN) ? BIN : BIN_ONE;
-    const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', MACSHARE_HELPER_BACKEND: 'uinput' };
+    const env = { PATH, LANG: 'C.UTF-8', MACSHARE_HELPER_BACKEND: 'uinput' };
     const helper = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'], env });
     const c = { sock, helper, inBuf: '', outBuf: '' };
     this.client = c;
@@ -165,6 +196,7 @@ class Service {
       let msg;
       try { msg = JSON.parse(line); } catch (_) { continue; }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) continue;
+      if (msg.cmd === 'serviceLog') { c.sock.write(JSON.stringify(serviceLog(msg)) + '\n'); continue; } // its own log, answered here
       if (!ALLOWED.has(msg.cmd)) {
         if (msg.id !== undefined) c.sock.write(JSON.stringify({ id: msg.id, ok: false, error: 'not allowed through Full KVM' }) + '\n');
         continue;
@@ -193,7 +225,7 @@ class Service {
       log('System-wide: no machine node (', !a ? 'no account' : !fs.existsSync(script) ? 'no headless.js' : 'nothing copied to ' + MACHINE, ')');
       return;
     }
-    const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', HOME: MACHINE, ELECTRON_RUN_AS_NODE: '1', TWINDESK_MACHINE_DIR: MACHINE, TWINDESK_KVM_SOCK: SOCK };
+    const env = { PATH, LANG: 'C.UTF-8', HOME: MACHINE, ELECTRON_RUN_AS_NODE: '1', TWINDESK_MACHINE_DIR: MACHINE, TWINDESK_KVM_SOCK: SOCK };
     const node = spawn(process.execPath, [script], { uid: a.uid, gid: a.gid, cwd: MACHINE, env, stdio: ['ignore', 'pipe', 'pipe'] });
     this.node = node;
     log('machine node started', node.pid);

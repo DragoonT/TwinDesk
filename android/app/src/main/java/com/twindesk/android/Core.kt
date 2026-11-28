@@ -211,12 +211,22 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val h = link.host
         if (link.connected && !link.ble) screen.onWifi()
         if (h == null || !link.connected || !link.ble || link.resuming) return
-        val f = discovery.found[h.id] ?: return
         val now = System.currentTimeMillis()
-        if (now - (resumeTried[f.address] ?: 0) < 8000) return
-        resumeTried[f.address] = now
-        Log.i("TwinDesk", "${h.name} is on the network at ${f.address}: moving the session there")
-        link.resume(f.address, f.port)
+        val f = discovery.found[h.id]
+        if (f != null) {
+            if (now - (resumeTried[f.address] ?: 0) < 8000) return
+            resumeTried[f.address] = now
+            Log.i("TwinDesk", "${h.name} is on the network at ${f.address}: moving the session there")
+            link.resume(f.address, f.port)
+            return
+        }
+        // Not seen on the network (it drops broadcasts, #287): the computer's own LAN addresses from its
+        // welcome, one per try, each again after 30 s; a dial that fails leaves the session on Bluetooth.
+        if (link.hostLanPort == 0) return
+        val a = Lan.reachable(link.hostLan).firstOrNull { now - (resumeTried[it] ?: 0) >= 30000 } ?: return
+        resumeTried[a] = now
+        Log.i("TwinDesk", "${h.name} not seen on the network: trying its address $a from the session")
+        link.resume(a, link.hostLanPort)
     }
 
     // Computers near: on the network, then the ones only Bluetooth sees.
@@ -402,7 +412,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
         resumeUntil = 0
         resumeHost = null
         resumeLater = null
-        link.disconnect()
+        link.disconnect() // parting first, so a queue flush already in flight cannot send
+        clip.abandonQueue()
     }
 
     // Another paired computer, while connected: this one is let go (bye), then that one.
@@ -451,6 +462,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     }
 
     fun forget(id: String) {
+        clip.forgetQueue(id)
         if (returnHost()?.id == id) stopReturn()
         if (link.host?.id == id) link.disconnect()
         store.forgetHost(id)
@@ -480,6 +492,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // ---- Link.Events ----
 
     override fun onChange() {
+        screen.doctorLinkChanged()
         runCatching { share.linkChanged() } // the session moved (Bluetooth <-> Wi-Fi): shared folders follow
         runCatching { remote.linkChanged() } // … and the Remote page's pace
         changed()
@@ -505,11 +518,17 @@ class Core private constructor(val ctx: Context) : Link.Events {
         changed()
     }
 
-    override fun onMessage(m: JSONObject) {
+    override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) {
         val t = m.optString("t")
         main.post {
+            if (t == "rtc.offer") {
+                screen.onOffer(m, route)
+                return@post
+            }
             for (f in features) {
-                val mine = try { f.onMessage(t, m) } catch (e: Exception) { Log.e("TwinDesk", "message $t", e); true }
+                val mine = try {
+                    if (f === clip) clip.onMessage(t, m, route) else f.onMessage(t, m)
+                } catch (e: Exception) { Log.e("TwinDesk", "message $t", e); true }
                 if (mine) return@post
             }
         }
@@ -517,6 +536,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     override fun onClosed(host: Host, code: String?) {
         main.post {
+            // bad_token forgets the pair in Link before this runs. A drop keeps the while-away queue.
+            clip.onSessionEnded(code, host.id)
             for (f in features) runCatching { f.onClosed() }
             changed()
         }

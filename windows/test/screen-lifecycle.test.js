@@ -151,6 +151,19 @@ test('a remote state arriving before the viewer is shown starts sharing once it 
   screen.win.show();
   assert.equal(f.sent.some(m => m.t === P.T.SCREEN_CTL && m.share), true);
 });
+test('Multi-device: a share another computer asked for opens no Monitor 2 here; ours or its own menu does', () => {
+  const opened = (by) => {
+    const f = fixture(); f.opts.selfId = 'me';
+    const screen = new Screen(f.opts);
+    screen._onState({ on: false, remote: true });
+    screen._onState({ on: true, remote: true, ...(by === undefined ? {} : { by }) });
+    return !!screen.win;
+  };
+  assert.equal(opened('someone-else'), false, 'it watches that one, not us (every computer opened one)');
+  assert.equal(opened('me'), true, 'we asked');
+  assert.equal(opened(''), true, 'its own menu');
+  assert.equal(opened(undefined), true, 'an older sharer, as before');
+});
 test('receive input disabling releases the keys and buttons forwarded to the peer', () => {
   const f = fixture(); let allowed = true; f.opts.inputAllowed = () => allowed;
   const screen = new Screen(f.opts); screen.open(); screen.ready = true;
@@ -231,4 +244,29 @@ test('the picture gets the session network: our adapter on the peer subnet, else
     assert.equal(net({ transport: 'ble', address: 'ble:x' }), null);
     assert.equal(net(null), null);
   } finally { os.networkInterfaces = interfaces; }
+});
+
+test('screen detail stays with its authenticated socket and capture session', () => {
+  const f = fixture(), socket = { readyState: 1 };
+  let current = socket;
+  f.link.peerOs = P.OS.ANDROID;
+  f.link.outbound = () => current;
+  const sender = new Sender(f.link);
+  const source = { width: 3840, height: 2160 };
+  const session = sender.start({ offer: { kind: 'screen' }, detailSource: source });
+  const delivered = [];
+  sender._toWin = (m) => delivered.push(m);
+  const detail = { t: 'rtc.detail', session, height: 1440 };
+  f.link.emit('rtc.detail', detail, {});
+  assert.equal(delivered.length, 0, 'a fallback or unrelated socket is refused');
+  f.link.emit('rtc.detail', detail, socket);
+  assert.deepEqual(delivered, [detail]);
+  current = { readyState: 1 };
+  f.link.emit('rtc.detail', detail, socket);
+  assert.equal(delivered.length, 1, 'the old socket loses access after replacement');
+  current = socket;
+  sender.stop(session, false);
+  delivered.length = 0;
+  f.link.emit('rtc.detail', detail, socket);
+  assert.equal(delivered.length, 0, 'a stopped session stays retired');
 });

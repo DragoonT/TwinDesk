@@ -217,8 +217,12 @@ class PcScreen {
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js).
     const transport = (this.link.current && this.link.current.transport) || 'ip';
     const want = connected && this.mode !== 'off' && !this.busy && this.mac.accept && transport !== 'ble';
+    // Why nothing is sent, once per change (#256: "the virtual screen is there, the other side shows nothing").
+    this._why(!want && this.mode !== 'off' ? (!connected ? 'its device isn’t connected' : this.busy ? 'the screen is starting'
+      : !this.mac.accept ? 'nobody watches there (its viewer’s screen.policy)' : 'the session is on Bluetooth') : '');
     if (!want) return this._stopSend(connected);
     const d = await this._target();
+    if (!d) this._why(this.mode === 'extend' ? 'the virtual monitor isn’t among the displays (its position as the helper sees it didn’t match any)' : 'no display to share');
     if (!d) return this._stopSend(true);
     const rect = displays.dipToScreenRect(null, d.bounds);
     const [width, height] = this._streamSize(rect);
@@ -236,7 +240,7 @@ class PcScreen {
     this._stopSend(true);
     const mbps = this.cfg.mbps; // Share screen › Quality, for phones too
     const native = NativeScreen.mode() !== 'chromium' ? { captureRect: rect, captureWidth: rect.width, captureHeight: rect.height } : {};
-    const session = this.sender.start({ sourceId: src.id, ...native, width, height, mbps, fps, steady, audio: this.cfg.sound, offer: { kind: 'screen', width, height } }); // its size: a viewer shapes its window to it (#255)
+    const session = this.sender.start({ sourceId: src.id, ...native, detailSource: { width: rect.width, height: rect.height }, width, height, mbps, fps, steady, audio: this.cfg.sound, offer: { kind: 'screen', width, height } }); // its size: a viewer shapes its window to it (#255)
     this.sending = { session, displayId: d.id, rect, key };
     this.stats = null;
     Object.assign(this.status, { status: 'starting', error: '', name: d.label || src.name, width: rect.width, height: rect.height });
@@ -261,7 +265,7 @@ class PcScreen {
   // screen.state after welcome and whenever any of it changes (called with every state push).
   sendState() {
     if (this.link.status.state !== 'connected') return void (this.stateKey = '');
-    const msg = { t: T.SCREEN_STATE, on: this.mode !== 'off', mode: this.mode, remote: this.cfg.remote, modes: this._modes(), touch: true };
+    const msg = { t: T.SCREEN_STATE, on: this.mode !== 'off', mode: this.mode, remote: this.cfg.remote, input: !!this.input.allowed, modes: this._modes(), touch: true };
     const key = JSON.stringify(msg);
     if (key === this.stateKey) return;
     this.stateKey = key;
@@ -289,6 +293,14 @@ class PcScreen {
   static fps(d, cap = 0) {
     const hz = Math.min(120, Math.max(30, Math.round((d && d.displayFrequency) || 60)));
     return cap === 30 || cap === 60 ? Math.min(cap, hz) : hz;
+  }
+
+  // Logged once per change: why this target sends nothing ('' = it may send).
+  _why(reason) {
+    if (reason === (this.whyNot || '')) return;
+    this.whyNot = reason;
+    const who = (this.link.current && this.link.current.name) || this.link.id || '';
+    if (reason) console.log(`[pcscreen] ${this.mode} for ${who}: not sending, ${reason}`);
   }
 
   _stopSend(tellMac) {

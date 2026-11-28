@@ -61,6 +61,8 @@
 
   // ---- video ----
 
+  let appFrame = null;
+
   function codecOf(sps) {
     // Annex B: find the SPS NAL (type 7); profile, constraints and level are the next three bytes.
     for (let i = 0; i + 4 < sps.length; i++) {
@@ -72,28 +74,67 @@
     return 'avc1.42e01f';
   }
 
+  let rail = null;
+  let minimized = false;
+  let heldFrame = null;
+  let videoEpoch = 0;
+
+  function releaseHeldFrame() {
+    if (heldFrame) heldFrame.close();
+    heldFrame = null;
+  }
+
+  function paintFrame(frame) {
+    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      canvas.width = frame.displayWidth;
+      canvas.height = frame.displayHeight;
+      fit();
+    }
+    ctx.drawImage(frame, 0, 0);
+  }
+
+  function paintHeldFrame() {
+    if (!heldFrame) return;
+    try { paintFrame(heldFrame); } finally { releaseHeldFrame(); }
+  }
+
+  window.addEventListener('beforeunload', () => { videoEpoch++; releaseHeldFrame(); });
   function makeDecoder(codec) {
     if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch {}
+    releaseHeldFrame();
+    const epoch = ++videoEpoch;
     decoder = new VideoDecoder({
       output: (frame) => {
-        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-          canvas.width = frame.displayWidth;
-          canvas.height = frame.displayHeight;
-          fit();
+        if (epoch !== videoEpoch) { frame.close(); return; }
+        if (kind === 'app' && minimized && !rail?.recording()) {
+          releaseHeldFrame();
+          heldFrame = frame;
+        } else {
+          releaseHeldFrame();
+          try {
+            paintFrame(frame);
+            if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
+          } finally { frame.close(); }
         }
-        ctx.drawImage(frame, 0, 0);
-        if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
-        frame.close();
         if (!status.hidden) setStatus('');
+        if (kind === 'app' && appFrame) {
+          api.send({ t: 'appFrame', capture: appFrame });
+          appFrame = null;
+        }
       },
       error: (e) => {
+        if (epoch !== videoEpoch) return;
+        releaseHeldFrame();
         console.warn('decoder', e.message);
         // The GPU's decoder refused this stream (some drivers, a high H.264 level): the window waited
         // for the picture for good (#233), as a closed decoder takes nothing more. Software from then on.
         if (hwDecode) {
           hwDecode = false;
           console.warn('decoder: trying software decoding');
-          setTimeout(() => { makeDecoder(codec); waitingKey = true; needKey(); }, 0);
+          setTimeout(() => {
+            if (epoch !== videoEpoch) return;
+            makeDecoder(codec); waitingKey = true; needKey();
+          }, 0);
           return;
         }
         needKey();
@@ -131,6 +172,7 @@
   });
 
   api.on('status', (s) => {
+    if (kind === 'app' && typeof s.appFrame === 'string') appFrame = s.appFrame;
     if (s.via) {
       const el = document.getElementById('via');
       I.literal(el, s.via === 'usb' ? 'USB' : 'Wi-Fi');
@@ -139,6 +181,8 @@
       I.translate(el);
       el.hidden = false;
     }
+    if (s.closed || s.error) { appFrame = null; releaseHeldFrame(); }
+    if (s.closed) videoEpoch++;
     if (s.error) {
       closedStatus = null;
       if (s.errorKey) setStatus(s.errorKey, s.errorVars);
@@ -274,8 +318,32 @@
   let rightDragging = false;
   let rightStart = null;
 
+  // A touchscreen on this computer (#316): each finger is one of the phone's, so a tap taps, a swipe
+  // swipes and two fingers pinch, without the mouse's right-click Back or hover. The canvas takes
+  // touches itself (touch-action: none in phoneview.css), or Chromium would pan with them and cancel.
+  const fingers = new Map(); // pointerId -> the phone's pointer id, 0..9
+  const fingerDown = (e) => {
+    let id = 0;
+    const used = new Set(fingers.values());
+    while (used.has(id) && id < 9) id++;
+    if (used.has(id)) return; // ten already
+    fingers.set(e.pointerId, id);
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    api.send({ t: 'touch', action: ACTION.DOWN, pointer: id, ...at(e) });
+  };
+  const fingerMove = (e) => {
+    if (fingers.has(e.pointerId)) api.send({ t: 'touch', action: ACTION.MOVE, pointer: fingers.get(e.pointerId), ...at(e) });
+  };
+  const fingerUp = (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch {}
+    api.send({ t: 'touch', action: ACTION.UP, pointer: fingers.get(e.pointerId), ...at(e) });
+    fingers.delete(e.pointerId);
+  };
+
   canvas.addEventListener('pointerdown', (e) => {
     canvas.focus();
+    if (e.pointerType === 'touch') return fingerDown(e);
     if (e.button === 1) return api.send({ t: 'nav', key: 'home' });
     if (e.button === 2) {
       canvas.setPointerCapture(e.pointerId);
@@ -291,6 +359,7 @@
   });
 
   canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return fingerMove(e);
     if (rightDown && rightStart) {
       const dist = Math.hypot(e.clientX - rightStart.clientX, e.clientY - rightStart.clientY);
       if (!rightDragging && dist > 5) {
@@ -307,6 +376,7 @@
   });
 
   const up = (e) => {
+    if (e.pointerType === 'touch') return fingerUp(e);
     try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch {}
     if (e.button === 2 && rightDown) {
       if (rightDragging) {
@@ -326,6 +396,7 @@
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', (e) => {
+    if (e.pointerType === 'touch') return fingerUp(e);
     try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch {}
     if (rightDown) {
       if (rightDragging) api.send({ t: 'touch', action: ACTION.UP, pointer: FINGER, ...at(e) });
@@ -341,6 +412,7 @@
   // Off the picture: the mouse stops hovering there (left hovering, the phone's edges and gesture
   // navigation stop answering touches until it restarts).
   canvas.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'touch') return;
     if (!down && !rightDown) api.send({ t: 'touch', action: ACTION.HOVER_EXIT, pointer: -1, ...at(e) });
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -430,6 +502,10 @@
   if (pinBtn) pinBtn.onclick = () => { api.send({ t: 'pin' }); canvas.focus(); };
   api.on('opts', (m) => {
     if (!m) return;
+    if (kind === 'app' && typeof m.minimized === 'boolean') {
+      minimized = m.minimized;
+      if (!minimized) paintHeldFrame();
+    }
     if (pinBtn && typeof m.pinned === 'boolean') { pinBtn.classList.toggle('active', m.pinned); pinBtn.setAttribute('aria-pressed', String(m.pinned)); }
     if (powerBtn && typeof m.screenOff === 'boolean') powerBtn.classList.toggle('active', m.screenOff);
     if (enterBtn && typeof m.enterSends === 'boolean') enterBtn.classList.toggle('active', m.enterSends);
@@ -461,7 +537,16 @@
   // The side rail (shared/mirror-rail.js): Screenshot, Record, volume, Rotate, Power; the title bar's
   // rail button shows or hides it. Not in the hidden sound and mic windows.
   if (window.MirrorRail && kind !== 'sound' && kind !== 'mic' && kind !== 'netsound') {
-    window.MirrorRail({ api, canvas, kind, sound: () => (actx && player ? { actx, node: player } : null) }).mount(document.querySelector('#bar .tools'));
+    rail = window.MirrorRail({ api, canvas, kind, sound: () => (actx && player ? { actx, node: player } : null) });
+    // Screenshots and new recordings consume the canvas, including a static frame held while minimized.
+    for (const control of rail.controls) {
+      if (control.k === 'shot' || control.k === 'rec') {
+        const orig = control.el.onclick;
+        if (typeof orig === 'function') control.el.onclick = function (e) { paintHeldFrame(); return orig.call(this, e); };
+        control.el.addEventListener('click', paintHeldFrame, { capture: true });
+      }
+    }
+    rail.mount(document.querySelector('#bar .tools'));
   }
   canvas.focus();
 })();

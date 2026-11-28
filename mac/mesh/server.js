@@ -138,13 +138,21 @@ class Server extends EventEmitter {
     }
     this.sockets.add(ctx);
     ws.on('message', (data, isBinary) => this._onMessage(ws.ctx, data, isBinary, ws));
-    ws.on('close', () => this._onSocketClose(ws));
+    ws.on('close', (code, reason) => this._onSocketClose(ws, code, String(reason || '')));
     ws.on('error', (err) => console.error(`[server] socket ${ws.address}: ${err.message}`));
+    // Once open, ws destroys the socket on a TCP error without passing it on (the close says only
+    // 1006): its code (ECONNRESET, ETIMEDOUT, EPIPE…) is kept for the close's line (#327).
+    if (ws._socket) ws._socket.on('error', (err) => { ws.sockErr = err.code || err.message; });
   }
 
-  _onSocketClose(ws) {
+  _onSocketClose(ws, code, reason) {
     const ctx = ws.ctx;
     if (ws.detached) return;
+    if (ctx.authed) { // which path went, and how (1000/1001: closed on purpose there; 1006: the connection dropped)
+      const path = ws.transport === 'ble' ? 'Bluetooth' : ws.address;
+      const heard = ws.lastRx ? `, last heard ${((Date.now() - ws.lastRx) / 1000).toFixed(1)} s before` : '';
+      console.log(`[server] ${ctx.name}: ${ctx.alt === ws ? 'fallback' : 'session'} socket on ${path} closed (${code || '?'}${reason ? ` ${reason}` : ''}${ws.sockErr ? `, ${ws.sockErr}` : ''}) after ${Math.round((Date.now() - ctx.connectedAt) / 1000)} s${heard}`);
+    }
     if (ctx.alt === ws) {
       ctx.alt = null;
       return this.emit('transport', ctx);
@@ -187,6 +195,7 @@ class Server extends EventEmitter {
   }
 
   _onMessage(ctx, data, isBinary, ws) {
+    if (ws?.detached) return;
     const now = this._now();
     ctx.lastRx = now;
     if (ws) ws.lastRx = now;
@@ -200,6 +209,7 @@ class Server extends EventEmitter {
     }
 
     if (!ctx.authed) {
+      if (this.asleep && msg.t === P.T.HELLO) return this.fail(ctx, P.E.ASLEEP, 'Asleep');
       if (msg.t === P.T.HELLO && typeof msg.resume === 'string') return this._resume(ctx, msg);
       if (msg.t === P.T.HELLO || msg.t.startsWith('pair.')) return this.emit('preauth', ctx, msg);
       return this.fail(ctx, P.E.BAD_MESSAGE, `"${msg.t}" is not allowed before welcome`);
@@ -314,10 +324,11 @@ class Server extends EventEmitter {
   authenticate(ctx, who, welcome) {
     // The files engine (fx2, shared/meshfx.js) starts on demand and its port goes in this welcome:
     // when it isn't listening yet the welcome waits for it, a few tens of ms, never long.
+    if (this.asleep) return this.fail(ctx, P.E.ASLEEP, 'Asleep');
     const wait = ctx.fxWanted && ctx.fx2Wanted && !ctx.fx2Waited && this.fx2Wait ? this.fx2Wait(1500) : null;
     if (wait) {
       ctx.fx2Waited = true;
-      const go = () => { if (!ctx.authed && this.sockets.has(ctx) && ctx.ws.readyState === ctx.ws.OPEN) this.authenticate(ctx, who, welcome); };
+      const go = () => { if (!ctx.released && !ctx.authed && this.sockets.has(ctx) && ctx.ws.readyState === ctx.ws.OPEN) this.authenticate(ctx, who, welcome); };
       return void wait.then(go, go);
     }
     const { deviceId, name, os } = who;
@@ -377,6 +388,28 @@ class Server extends EventEmitter {
       setTimeout(() => c.ws.terminate(), 1000); // an older phone app never answers the close
     }
     this.endPhoneGrace();
+  }
+
+  // Suspend closes the session and any welcome still waiting on fast files.
+  sleep(on) {
+    this.asleep = !!on;
+    if (!on) return [];
+    const guests = [...this.clients.keys()];
+    for (const ctx of this.sockets) {
+      const waiting = !ctx.authed && ctx.fx2Waited;
+      if (this.clients.get(ctx.deviceId) !== ctx && !waiting) continue;
+      const { ws, alt } = ctx;
+      ctx.released = true;
+      this.fail(ctx, P.E.ASLEEP, 'Asleep');
+      // End the session even if the guest never answers the Close frame.
+      if (this.sockets.has(ctx)) this._onSocketClose(ws);
+      ws.detached = true;
+      setTimeout(() => {
+        ws.terminate();
+        if (alt) alt.terminate();
+      }, 1000).unref();
+    }
+    return guests;
   }
 
   // Close every socket that belongs to a device id (used by Forget).
