@@ -39,6 +39,7 @@
 'use strict';
 
 const { lanType } = require('../../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
+const FolderMenu = require('../../shared/foldermenu.js'); // the file manager's Share this folder
 const path = require('path');
 const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
 
@@ -108,9 +109,13 @@ function applyLocalApi() {
   if (!localApi) return;
   localApi.apply(!!settings.app.localApi).catch((e) => console.error('[api] ' + e.message)).then(() => pushState());
 }
+let folders = null; // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js)
+let drop = null; // Drop: one conversation with every device (shared/drop-host.js)
 let phoneHub = null; // Calls, Messages and Photos (loadHub); svc.hub is not used: the mesh's hub is `hub`
 let consent = null; // each device's own two-way switches (shared/consent.js)
 let edges = null; // the whole mesh's (shared/mesh-edges.js): the matrix
+let manage = null; // the phones' mesh manager (shared/mesh-manage.js)
+let unlocker = null; // Biometric unlock from this Mac (shared/unlock-client.js)
 let devctl = null; // Overview's controls of the selected device (shared/devctl.js)
 let chats = null; // Messages' chat apps from a phone, kept per phone (shared/chats.js)
 
@@ -251,6 +256,8 @@ function publishState() {
     state.look = Look.view(settings.ui, systemPreferences); // General › Appearance
     state.mesh = settings.mesh;
     state.matrix = edges ? edges.view() : null; // the Multi-device tab's matrix (shared/mesh-edges.js)
+    state.manage = manage ? manage.pageView() : null; // Multi-device › Phones and Mesh managers, the Mesh manager tab (shared/mesh-manage.js)
+    state.unlocker = unlocker ? unlocker.state() : null; // Unlock other computers (shared/unlock-client.js)
     state.debug = dbg ? dbg.view() : null; // Debug tab (shared/debug-start.js)
     state.localApi = localApi ? localApi.view() : null; // General › Local API
     state.app = settings.app;
@@ -305,9 +312,12 @@ function publishState() {
     state.hub = phoneHub ? phoneHub.view : { ...settings.hub, connected: false };
     if (svc && svc.phoneDrive) state.mount = { ...svc.phoneDrive.view, on: !!settings.mount.on };
     if (svc) state.drive = svc.drive ? svc.drive.view() : { on: false, folder: settings.drive.folder || require('path').join(require('os').homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder };
+    state.folders = folders ? folders.view() : null; // File Sharing › Shared folders, and the Share folder sheet
+    state.drop = drop ? drop.state() : null; // Drop (shared/drop-host.js): the page asks for the room when rev changes
     if (updates) state.updates = updates.view;
     if (pairSync) pairSync.check();
     if (edges) edges.tick(); // the matrix: ours to every device when it changed
+    if (manage) manage.tick(); // the mesh manager: what this Mac can do, to every device
     sendScreenState();
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
     updateTray();
@@ -895,7 +905,17 @@ app.whenReady().then(() => {
     return svc.drive;
   };
   svc.getDrive = () => svc.drive || null;
-  if (settings.drive.on) svc.loadDrive();
+  if (settings.drive.on || (settings.drive.folders || []).length) svc.loadDrive(); // Drive, or shared folders
+  // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet Finder's Share folder opens.
+  folders = require('../../shared/folders-host.js').foldersHost({
+    settings: () => settings, save: () => store.saveSettings(settings), push: pushState, getDrive: () => svc.getDrive(), loadDrive: () => svc.loadDrive(),
+    phoneShare: () => { const h = phoneHub || loadHub(); return h && h.share; },
+    devices: () => (hub ? hub.peers() : []).map((d) => ({ id: d.id, name: d.name, os: d.os, connected: d.state === 'connected' })),
+    pick: async () => { const r = await require('electron').dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? '' : r.filePaths[0] || ''; },
+    show: () => goTab('files'),
+    open: (f) => require('electron').shell.openPath(f),
+  });
+  for (const n of ['folderShare', 'folderSheet', 'folderAdd', 'folderRemove', 'folderDevices', 'folderAccept', 'folderDecline', 'folderOpen']) require('electron').ipcMain.on(n, (_e, a) => folders && folders.actions[n](a));
   // Apps › Move windows: a window grabbed with the move key crossed with the pointer. A
   // copy of the other computer's window goes home there (pcapps.js); one of this Mac's goes over (appsend.js).
   // In Multi-device it goes to the device the pointer went to, selected first, with what that
@@ -1215,6 +1235,25 @@ app.whenReady().then(() => {
       os: (pid) => (pid === id.macId ? P.OS.MAC : known(pid).os || ''),
       connected: (pid) => { const x = hub.sessions.get(pid); return !!x && x.connected; },
     });
+    // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
+    drop = require('../../shared/drop-host.js').start({ selfId: id.macId, name: () => id.macName, os: P.OS.MAC, settings: () => settings, save: () => store.saveSettings(settings), push: pushState, hub }, () => win);
+    // The phones' mesh manager (shared/mesh-manage.js): a phone on any computer of the mesh wakes, locks,
+    // restarts… this Mac, answers its pairings and arranges the layout; Multi-device › Phones may refuse.
+    manage = require('../../shared/mesh-manage.js').onHub({
+      hub, mesh, selfId: id.macId, name: () => id.macName, os: P.OS.MAC, settings: () => settings, save: () => store.saveSettings(settings),
+      devLocal: devctl.local, wake: () => svc && svc.wake, layout: () => layoutSync, onChange: pushState,
+    });
+    // Biometric unlock: a phone on this Mac reaches the mesh's Full KVM computers (shared/unlock-via.js), and
+    // Touch ID unlocks those that allow computers (shared/unlock-client.js).
+    require('../../shared/unlock-via.js').unlockVia({
+      hub, isPhone: (pid) => { const x = hub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
+      local: (pid) => { const x = hub.sessions.get(pid); const d = hub.peers().find((y) => y.id === pid) || {}; return !!x && (x.transport === 'ble' || require('../../shared/local-net.js').localAddress(d.address || (x.ctx && x.ctx.address) || '')); },
+      peerName: (pid) => { const x = hub.sessions.get(pid); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
+    });
+    unlocker = require('../../shared/unlock-client.js').unlockClient({
+      hub, signer: require('../../shared/unlock-client.js').macSigner(svc.helper), settings: () => settings, save: () => store.saveSettings(settings), push: pushState,
+      name: (pid) => (pid ? ((hub.peers({ indirect: true }).find((x) => x.id === pid) || {}).name || '') : id.macName),
+    });
   }
   // New releases on GitHub: a notification once per version, the menu bar item and About › Updates.
   updates = new Updates({
@@ -1233,11 +1272,13 @@ app.whenReady().then(() => {
   Look.applyTheme(nativeTheme, settings.ui.theme);
   nativeTheme.on('updated', () => pushState());
   setupWeb();
-  actions = setupIpc({ dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent,
+  actions = setupIpc({ dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, manage: () => manage, unlocker: () => unlocker,
     syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on), // the matrix: the selected device's cell is the settings
     state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, login, refreshPermissions, updates });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'))); // "Template": macOS tints it
   hud = new Hud(() => settings);
+  for (const f of folderQueue.splice(0)) shareFolder(f); // Share this folder from Finder, before this was up
+  if (app.isPackaged) require('../finder').install(); // Finder › Quick Actions › Share with phone
   svc.kvm.on('where', (mode) => {
     // The device the pointer is with (the input peer, docs/mesh-graph.md), not the selected one.
     const ps = svc.kvm.partner ? hub.sessions.get(svc.kvm.partner) : null;
@@ -1268,7 +1309,9 @@ app.whenReady().then(() => {
         : { key: 'Double-tap {key} to turn it on', vars: { key } };
     hud.show(on ? 'linkOn' : 'linkOff', { key: on ? 'Cursor sharing on' : 'Cursor sharing off' }, sub);
   });
+  svc.filesRelay.notify = (key, vars) => hud.show('driven', { key: key.replace('file(s)', vars.count === 1 ? 'file' : 'files'), vars });
   svc.drop.on('batch', (b) => {
+    if (svc.filesRelay.done(b)) return; // a phone's batch for another device: passed on (shared/files-relay.js)
     if (svc.rz && svc.rz.received(b)) return; // a document taken here with ReZume: it opens
     // The device it came from (dropset.js: b.from), not the selected one.
     const from = b.from ? hub.sessions.get(b.from) : null;
@@ -1468,7 +1511,7 @@ const phonesLink = {
 };
 
 function setupHub() {
-  const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether;
+  const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether || !!(settings.drive.folders || []).length; // shared folders: the phone's are served
   phonesLink.on('client', (ctx) => P.isPhoneOs(ctx.os) && !phoneHub && anyOn() && loadHub());
   // The phone shares a folder: loaded for it (its listener comes with it, so this one passes it on).
   phonesLink.on(`t:${P.T.SHARE_OFFER}`, (m, ctx) => ctx && P.isPhoneOs(ctx.os) && !phoneHub && loadHub().share && phoneHub.share.onOffer(m));
@@ -1477,6 +1520,11 @@ function setupHub() {
 }
 
 let callwin = null;
+// Share this folder from Finder's Quick Action (shared/foldermenu.js, mac/finder.js): macshare://share-folder?h=….
+function shareFolder(dir) {
+  if (folders) folders.ask(dir); // the sheet: which devices (shared/folders-host.js)
+}
+
 function loadHub() {
   if (phoneHub) return phoneHub;
   const { PhoneHub } = require('../../shared/phonehub.js');
@@ -1532,6 +1580,16 @@ function goTab(tab) {
 }
 
 app.on('second-instance', showWindow);
+// Finder's Share this folder (mac/finder.js); before the window and the services exist it waits.
+let folderQueue = [];
+app.on('open-url', (e, url) => {
+  const folder = FolderMenu.fromUrl(url);
+  if (folder === null) return;
+  e.preventDefault();
+  if (!folder) return;
+  if (!settings || !hud) folderQueue.push(folder);
+  else shareFolder(folder);
+});
 // TwinDesk Web in Multi-device: the same server, pairings and pages as the one-to-one app (one
 // userData), with this Mac's screen mirrored (Extend stays the mesh's), its sound, input and the rest.
 function setupWeb() {

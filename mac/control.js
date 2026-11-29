@@ -166,7 +166,8 @@ const UI = {
     row.setHint = (t) => {
       if (!literalHint && String(t || '').includes('{')) hintEl.dataset.peer = t;
       else delete hintEl.dataset.peer;
-      hintEl.textContent = literalHint ? t || '' : UI.fill(t || '');
+      const text = literalHint ? t || '' : UI.fill(t || '');
+      if (hintEl.textContent !== text) hintEl.textContent = text; // the same text: left alone (no repaint)
       hintEl.hidden = !t;
     };
     if (onClick) {
@@ -218,14 +219,15 @@ const UI = {
     const same = os === 'mac';
     const phoneOs = os === 'android' || os === 'ios';
     const pad = os === 'ios' && !!(s && s.phone && s.phone.info && s.phone.info.platform === 'ipados');
-    const kind = os === 'linux' ? 'Linux' : same ? 'Mac' : os === 'ios' ? (pad ? 'iPad' : 'iPhone') : phoneOs ? I18n.t('Phone') : 'PC';
+    const tv = !!(UI.isTv && UI.isTv(s)); // TwinDesk TV: a phone for the protocol (shared/ui-kinds.js)
+    const kind = os === 'linux' ? 'Linux' : same ? 'Mac' : os === 'ios' ? (pad ? 'iPad' : 'iPhone') : tv ? 'TV' : phoneOs ? I18n.t('Phone') : 'PC';
     // Computers are called by their names everywhere — this one by its own name, the
     // other by its name (or "the other computer" before anything was paired).
     const me = (s && s.macName) || I18n.t('This Mac');
     name = name || I18n.t('the other computer');
     const Name = name.charAt(0).toUpperCase() + name.slice(1);
     return {
-      os, same, kind, me, name, Name, phone: phoneOs, iphone: os === 'ios',
+      os, same, kind, me, name, Name, phone: phoneOs, iphone: os === 'ios', tv, ico: tv ? 'tv' : os,
       there: name, here: me, meName: me, // older templates
       out: `${me} → ${name}`,
       in: `${name} → ${me}`,
@@ -302,7 +304,7 @@ const UI = {
   names(s) {
     const p = UI.peer(s);
     for (const e of document.querySelectorAll('[data-side]')) e.textContent = p[e.dataset.side];
-    for (const e of document.querySelectorAll('[data-os]')) e.className = `os-ico ${UI.osClass(p.os)}`;
+    for (const e of document.querySelectorAll('[data-os]')) e.className = `os-ico ${UI.osClass(p.ico || p.os)}`;
     for (const e of document.querySelectorAll('.route')) e.setAttribute('aria-label', I18n.t('From {from} to {to}', { from: e.firstChild.textContent, to: e.lastChild.textContent }));
     for (const e of document.querySelectorAll('[data-peer]')) {
       if (e.closest('[data-literal]')) continue;
@@ -316,7 +318,7 @@ const UI = {
   isIphone: (s) => !!(s && s.client && s.client.os === 'ios'),
 
   // A small device glyph for lists: 'mac' | 'win' | 'linux' | 'android'.
-  osClass: (os) => (os === 'mac' ? 'mac' : os === 'android' || os === 'ios' ? 'phone' : 'pc'),
+  osClass: (os) => (os === 'mac' ? 'mac' : os === 'tv' ? 'tv' : os === 'android' || os === 'ios' ? 'phone' : 'pc'),
   // An app's icon in a grid: its own, else (none, or it doesn't load) TwinDesk's, light or dark as the appearance.
   appIcon(src) {
     const fallback = matchMedia('(prefers-color-scheme: dark)').matches ? 'assets/sidebar-icon@2x.png' : 'assets/sidebar-icon-light@2x.png';
@@ -325,7 +327,7 @@ const UI = {
     return img;
   },
   osIcon(os) {
-    return UI.el('span', { class: `os-ico ${UI.osClass(os)}`, attrs: { 'aria-label': os === 'mac' ? 'Mac' : os === 'linux' ? 'Linux' : os === 'ios' ? 'iPhone' : os === 'android' ? 'Phone' : 'PC' } });
+    return UI.el('span', { class: `os-ico ${UI.osClass(os)}`, attrs: { 'aria-label': os === 'mac' ? 'Mac' : os === 'linux' ? 'Linux' : os === 'ios' ? 'iPhone' : os === 'android' ? 'Phone' : os === 'tv' ? 'TV' : 'PC' } });
   },
 
   // Two equal direction cards side by side (stacked when narrow), always Mac → PC first.
@@ -337,7 +339,7 @@ const UI = {
     const fill = (value) => literal ? value || '' : UI.fill(value);
     const n = UI.el('div', { class: `note ${kind}`, text: fill(text) });
     if (literal) n.dataset.literal = '';
-    n.set = (t) => { n.textContent = fill(t || ''); n.hidden = !t; };
+    n.set = (t) => { const v = fill(t || ''); if (n.textContent !== v) n.textContent = v; n.hidden = !t; }; // the same text: left alone (no repaint)
     return n;
   },
 

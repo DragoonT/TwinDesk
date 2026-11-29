@@ -158,7 +158,7 @@
       SSH_KEY: 'ssh.key', // W->M {pub}
       SSH_INFO: 'ssh.info', // M->W {enabled, user, port, hostKeys, why?}
       SSH_FORGET: 'ssh.forget', // W->M
-      FILE_OFFER: 'file.offer', // W->M {id, name, size, x?, y?, index, count, cont?} (cont: the first batch's id, the rest of a paused or cut-off Send files batch, shared/outbox.js)
+      FILE_OFFER: 'file.offer', // W->M {id, name, size, x?, y?, index, count, cont?, to?} (to: a phone's batch for another device of the mesh, passed on, shared/files-relay.js) (cont: the first batch's id, the rest of a paused or cut-off Send files batch, shared/outbox.js)
       FILE_ACCEPT: 'file.accept', // M->W {id}
       FILE_REFUSE: 'file.refuse', // M->W {id, why}
       FILE_CHUNK: 'file.chunk', // W->M {id, seq, data (base64)}
@@ -167,9 +167,9 @@
       FILE_CANCEL: 'file.cancel', // either {id, pause?} (pause: the sender paused its batch; it ends quietly)
       // TwinDesk Drive (docs/drive.md, shared/drive-link.js): one folder kept the same on every device
       // that turns it on. An app without it never answers drive.hello, so it never starts.
-      DRIVE_HELLO: 'drive.hello', // either {v: 1, again?}: Drive is on here (again: send me everything once more)
-      DRIVE_INDEX: 'drive.index', // either {entries: [{p, s, m, h, d, v, by}], last}: everything this side has, in parts
-      DRIVE_UPDATE: 'drive.update', // either {entries}: what changed here since
+      DRIVE_HELLO: 'drive.hello', // either {v: 1, have?: {e, n}, again?}: Drive is on here (have: where I last had all of yours; again: send it once more)
+      DRIVE_INDEX: 'drive.index', // either {entries: [{p, s, m, h, d, v, by}], last, upto?: {e, n}}: what changed since the other's have (or everything), in parts
+      DRIVE_UPDATE: 'drive.update', // either {entries, r?: {e, from, to}}: what changed here since (r: those changes' numbers)
       DRIVE_WANT: 'drive.want', // host->guest {id, p, h}: PUT this file to /twindesk/drive/u?id=
       DRIVE_GONE: 'drive.gone', // guest->host {id}: that version isn't here any more
       // Fast files (shared/fastfile.js), only between two apps that both said so (hello {fx: 1},
@@ -200,6 +200,8 @@
       AUDIO_ANSWER: 'audio.answer', // receiver->sender {dir, session, sdp}
       AUDIO_ICE: 'audio.ice', // either {dir, session, candidate}
       AUDIO_STOP: 'audio.stop', // sender->receiver {dir}
+      AUDIO_ROUTE: 'audio.route', // sender->receiver {outs?: [{id, vol}], sync?: ms}: which of the receiver's speakers, and Keep speakers in sync (shared/sound-route.js)
+      AUDIO_OUTS: 'audio.outs', // receiver->sender {outs: [{id, name}], route: [{id, vol}], lat}: its speakers, the route kept, the delay heard (ms)
       // Audio › Microphone (shared/mic.js): each side's microphone on the other, either way on its own
       MIC_POLICY: 'mic.policy', // either {accept, ask?}: it uses the other's microphone; ask: send yours back (just loaded)
       MIC_OFFER: 'mic.offer', // sender->receiver {session, sdp}
@@ -339,6 +341,7 @@
       NET_JOIN: 'net.join', // host->joiner {ssid, pass} | {error}: it's up, join it
       NET_JOINED: 'net.joined', // joiner->host {ok, error?}
       NET_RELEASE: 'net.release', // either {why}: I don't need it any more; {all: true}: Back to Bluetooth, nobody does
+      NET_LAN: 'net.lan', // phone->computer {}: its own Wi-Fi network is back while it hosts a link for 'fallback' (General › Network fallback): the link can go
       NET_HOTSPOT: 'net.hotspot', // computer->phone {on}: ask the person to switch the phone's hotspot on (the screen through adb)
       // Calls, Messages and Media from a phone (shared/phonehub.js here, Hub.kt on the phone). Each is
       // off until switched on (its page here, or the phone's Overview); while one is off the phone

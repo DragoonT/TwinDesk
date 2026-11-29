@@ -6,7 +6,7 @@
 
 UI.tab({
   id: 'keyboard',
-  for: ['computer', 'android'], // iOS takes no mouse or keyboard from an app (shared/ui-kinds.js)
+  for: ['computer', 'android', 'tv'], // iOS takes no mouse or keyboard from an app (shared/ui-kinds.js)
   order: 30,
   title: 'Keyboard',
   color: 'linear-gradient(#d1d1d6, #8e8e93)',
@@ -38,8 +38,11 @@ UI.tab({
       pair.el,
       UI.card(t('Right now'), [status], { cls: 'keep-on' }),
     );
+    const modMap = UI.modMapCard ? UI.modMapCard() : null; // Modifier keys (shared/ui-modmap.js)
+    if (modMap) body.append(modMap.el);
 
     return (s) => {
+      if (modMap) modMap.update(s);
       const p = UI.peer(s);
       pair.update(s);
       status.update(s);

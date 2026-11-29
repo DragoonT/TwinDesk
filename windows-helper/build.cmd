@@ -19,7 +19,7 @@ set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
 rem ReZume reads browsers' address bars with UI Automation (Activity.cs), WPF's assemblies in the Framework.
 set UIA=/r:"%FW%\WPF\UIAutomationClient.dll" /r:"%FW%\WPF\UIAutomationTypes.dll" /r:"%FW%\WPF\WindowsBase.dll"
 set WINRT=/r:"%UM%\Windows.winmd" /r:"%FW%\System.Runtime.WindowsRuntime.dll" /r:"%FW%\System.Runtime.dll" ^
-  /r:"%FW%\System.Threading.Tasks.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll"
+  /r:"%FW%\System.Threading.Tasks.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" /r:System.Security.dll
 if not exist "%BIN%" mkdir "%BIN%"
 "%CSC%" /nologo /optimize+ /platform:anycpu /target:exe /out:"%BIN%\macshare-winhelper.new.exe" ^
   /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll %UIA% %WINRT% "%~dp0src\*.cs" || exit /b 1
@@ -60,6 +60,8 @@ rem Real gamepad (windows/gamepad.js: Remote), C++ likewise.
 call "%~dp0pad\build.cmd" || exit /b 1
 rem The shared screen with Windows' own pointer (windows/native-screen.js): C++ likewise.
 call "%~dp0capture\build.cmd" || exit /b 1
+rem Windows 11's first-level right-click menu (windows/shellmenu.js): C++ likewise, and its sparse packages.
+call "%~dp0shellmenu\build.cmd" || exit /b 1
 rem The Full KVM build only (docs/full-kvm.md, TWINDESK_EDITION=full-kvm): the agent the service runs
 rem on every desktop (Agent.cs, FULLKVM) and the service itself (windows\fullkvm\build.cmd).
 if /i not "%TWINDESK_EDITION%"=="full-kvm" exit /b 0

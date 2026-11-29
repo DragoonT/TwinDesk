@@ -77,8 +77,19 @@ and start only when the other side answers.
 
 | Message | Feature | An app without it |
 |---|---|---|
-| `drive.hello {v: 1}` | TwinDesk Drive ([drive.md](drive.md)), both sides switched on | ignores it, so Drive never starts |
+| `drive.hello {v: 1}` | TwinDesk Drive or Shared folders ([drive.md](drive.md)), both sides switched on | ignores it, so Drive never starts |
+| `drive.folders {list}` (after `drive.hello`) | Shared folders, each with its own devices ([drive.md](drive.md)) | an older app never sends it and is never sent a folder's `f` messages; only the main folder syncs with it |
+| `audio.outs {outs, route, lat}` (receiver to sender, while the sender's sound plays there) | Audio › the mixer: the receiver's speakers, the route it keeps for that sender and the delay heard (`shared/sound-route.js`) | an older receiver never sends it: the sender's mixer shows that computer with no speakers to pick, and its sound plays on its default speaker, as before |
+| `audio.route {outs?, sync?}` (sender to receiver) | Audio › the mixer: the sender's pick of the receiver's speakers, and Keep speakers in sync (ms) | an older receiver ignores it |
+| `mesh.ask` (phone to computer) | Manage the mesh from the phone (`shared/mesh-manage.js`, `MeshMgr.kt`) | an older computer ignores it, so the phone shows no Multi-device card; a computer with it off refuses each action (`mesh.done {why: off}`) |
+| `unlock.hi {key}` (phone or computer to a Full KVM computer, at every welcome) | Biometric unlock ([full-kvm.md](full-kvm.md)): the key it holds there. The computer answers `unlock.state {on, set, locked, name, key?, off?}`; then `unlock.want` / `unlock.ask` / `unlock.sign` / `unlock.no` / `unlock.done` / `unlock.end`, and Add device's `unlock.enroll` / `unlock.key` / `unlock.saved`, `unlock.forget` | an older computer ignores it: no Unlock on the device; an older device never sends it, so the Full KVM tab can't add it |
+| `mesh.unlock {to, m}` (phone to its computer; back as `{from, m}`) | Biometric unlock of another computer of the mesh, passed on as `unlock.via {who, m}` between two directly connected computers (`shared/unlock-via.js`) | an older computer ignores it: only the connected computer can be unlocked |
+| `mesh.dev {…, batt: {level, charging}}` (pool, computer to computer) | A laptop's battery in the mesh manager (`mesh.view`'s devices get `battery`, `charging`); read at most every minute (Linux), two (Mac) or five (Windows), never again on a computer without one | an older computer never sends it: no battery shown for it; an older phone ignores the fields |
+| `mesh.mgrs {list, at}` (pool, computer to computer) | Mesh managers and their permissions (`shared/mesh-manage.js`); the newest list wins | an older computer ignores it and lets every phone manage it, as before; a computer manager's command reaches it as a phone's |
 | `tether.state {can: true}` (phone to computer, as its session starts) | Internet over USB (`shared/tether.js`, `Tether.kt`) | an older phone never sends it, so the computer shows no Internet over USB card and never sends `tether`; an older computer ignores it |
+| `drop.hi {ids, gone, since?}` (either way, as a link comes up) | Drop (`shared/drop.js`, `Drop.kt`, `Drop.swift`): each side lists the messages it has; the other sends what's missing (`drop.msgs`), then new ones as `drop.msg` and deletions as `drop.del` | an older app ignores it, so no Drop messages go to or come from it |
+| `drop.who` (phone to computer; the computer answers `{members}`) | Drop's To picker on a phone: the devices in the conversation, the computer first | an older computer never answers: the phone offers Everyone only |
+| `kvm.take {portal: {target, offset}}` (with `side` and `offset` too) | Cursor portals (`shared/cursor-portals.js`): the Mac places the pointer on the portal's range and arms the way back there (`portalCapabilities` 3 in its helper) | an app without portals places the pointer by `side` and `offset`, as an ordinary crossing |
 
 ## Screen sharing to a phone (offer and screen.state fields)
 
@@ -97,6 +108,12 @@ Each is switched on by a field the computer sends; the messages themselves are d
 | Message | Field | Values | Used for |
 |---|---|---|---|
 | `phone.info` (phone to computer) | `caps` | `mirror.native`: the phone can share its own screen without wireless debugging | the Screen page offers mirroring in Limited mode |
+| `phone.info` (TV to computer) | `caps` | `tv`: TwinDesk TV (`android-tv/`), a phone on the wire that takes only the screen, the sound, files and the cursor and keyboard | the computer shows it as a TV, with only those pages (below) |
+| `beacon` (TV) | `tv: 1` | the same, before it connects | a TV icon in the computers' lists |
+| `beacon` (TV) | `ap: 1`, `phost` | the TV hosts phones (Connect with Android, `android-tv/.../Phones.kt`) | phones list it, as a TV |
+| `peer.info` (TV to phone) | `caps: ['tv', 'trackpad']` | a TV: no clipboard, notifications, screen or files yet | the phone shows only Overview, Connection and Remote (its trackpad) |
+| `tv.move {dx, dy}`, `tv.click {long}`, `tv.scroll {dx, dy}`, `tv.key {k}` (phone to TV) | | the trackpad, in dp on the phone; `k` is back, home, recents, up, down, left, right or ok | the TV moves its pointer and taps where it is (InputService) |
+| `tv.state {input}` (TV to phone) | | whether TwinDesk TV is on in the TV's Accessibility | the phone says how to switch it on |
 | `peer.info` (phone to phone) | `caps` | `clip`, `notifs`, `files`, `screen`, `photos`, `sound`, and `messages` and `fs` only while that permission is granted | the pages a phone shows for the other phone |
 
 Richer notifications and messages (3.2.1). Each is a field an older app ignores:
@@ -114,18 +131,27 @@ Richer notifications and messages (3.2.1). Each is a field an older app ignores:
 A phone that sends no `caps` is older. For phone to phone, an older Android phone is taken to have
 all of them, and an older iPhone has no `messages`, `fs` or `sound`.
 
+Local only, no capability needed (the other side never knows): Notifications › Look (Card or
+Capsule, both count as Pop-ups: TwinDesk for `rich`, #355); Keyboard › Modifier keys (`keys.modMap`,
+applied by the computer that receives the keys, just before injection, `shared/modmap.js`); Linux's
+General › Network for TwinDesk (`net.iface`, the order of this computer's own addresses, #350).
+
 ## Link capabilities
 
 | Message | Fields | Used for |
 |---|---|---|
 | `net.caps` | `host`, `join`, `hotspot`, `band5` | Which side can host a Wi-Fi Direct group or a hotspot, and whether it joins 5 GHz, when a Bluetooth session needs more bandwidth (`shared/netlink.js`) |
+| `net.need` | `why: 'fallback'` | Network fallback (General, off by default): the network dropped, keep a link up for the session until released. Any `why` is a reason to host, so an older phone hosts it too |
+| `net.lan` (phone to computer) | none | The phone's own Wi-Fi is back while it hosts a fallback link: the computer releases it and the session moves onto the network again. An older phone never sends it: the link stays until the session ends or Back to Bluetooth |
 | `deck.state` (ask) | `obs: true` | An OBS tile's editor wants OBS Studio's scenes and sources; the answer's `state.obs` is `{on, record, paused, stream, vcam, scene, scenes, inputs}` or `{on: false, why}`. Sent without the ask only when a tile uses OBS. A computer without OBS tiles ignores it |
 | `deck.layout` | `can`, `caps` | Which Deck actions this computer can run, so the phone's tile editor offers only those |
 
 ## Per-device pages
 
-Pages are chosen by the kind of device in session (`shared/ui-kinds.js`): `computer`, `android` or
-`ios`, plus TwinDesk Web's own pages. A page lists the kinds it's for: Calls, Messages and Mount are
+Pages are chosen by the kind of device in session (`shared/ui-kinds.js`): `computer`, `android`,
+`ios` or `tv`, plus TwinDesk Web's own pages. A TV (`caps: ['tv']` in `phone.info`) gets its own
+Overview, and of the pages without a `for` only `TV_PAGES`: Share screen, Audio, File Sharing,
+Cursor, Keyboard and this computer's own settings. A page lists the kinds it's for: Calls, Messages and Mount are
 `for: ['android']`, because iOS gives no app its calls or texts and Mount goes through adb. On top of that, each page can hide itself when its
 feature can't run (a permission, the OS, wireless debugging).
 

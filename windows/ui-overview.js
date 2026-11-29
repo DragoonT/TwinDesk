@@ -107,12 +107,16 @@ UI.tab({
     const returnCard = UI.card('', [returnRow]);
     const doctor = UI.connectionDoctor ? UI.connectionDoctor('windows') : null;
 
+    // Biometric unlock of the partner from this computer (shared/ui-meshmgr.js, shared/unlock-client.js).
+    const unlockPeers = window.UnlockPeers ? UnlockPeers.create({ on: (v) => api.unlocker('on', v), unlock: (id) => api.unlocker('unlock', id) }) : null;
+    const unlockCard = unlockPeers ? UI.card(I18n.t('Biometric unlock'), [unlockPeers.el]) : null;
     body.append(
       ...(airplay ? [airplay.el] : []),
       UI.card('', [addrRow, ipRow]),
       UI.card(t('Found nearby'), [discRow, foundList, ...bleRows], { actions: [refresh] }),
       ...(qrPair ? [qrPair.el] : []),
       hero,
+      ...(unlockCard ? [unlockCard] : []),
       ...(doctor ? [doctor.el] : []),
       returnCard,
       adb.el,
@@ -147,7 +151,7 @@ UI.tab({
       const p = s.paired;
       const seen = s.found.find((dev) => dev.id === p.macId);
       const list = (seen && seen.routes) || [];
-      const options = [{ value: '', label: t('Network: automatic') }, ...list.map((x) => ({ value: x.address, label: x.via ? x.via + ' · ' + x.address : x.address }))];
+      const options = [{ value: '', label: t('Network: automatic') }, ...list.map((x) => ({ value: x.address, label: x.via ? x.via + ', ' + x.address : x.address }))];
       if (p.route && !list.some((x) => x.address === p.route)) options.push({ value: p.route, label: t('{address} (not seen now)', { address: p.route }) });
       if (options.length < 2) return { select: null, missed: p.routeMissed, now: p.now };
       const sel = UI.select(options, (v) => api.setRoute(v));
@@ -191,6 +195,7 @@ UI.tab({
     }
     const update = (s) => {
       if (doctor) doctor.update(s);
+      if (unlockPeers) { unlockPeers.render(s.unlocker); unlockCard.hidden = !s.unlocker || !(s.unlocker.can || s.unlocker.on); }
       const returning = s.phone && s.phone.returning;
       returnCard.hidden = !returning;
       if (returning) returnRow.label.textContent = returning.name;
@@ -204,12 +209,12 @@ UI.tab({
       pcName.textContent = s.device.name;
       const p = UI.peer(s);
       macName.textContent = s.peer ? s.peer.name : t('The other computer');
-      peerDev.className = 'device ' + UI.osClass(p.os);
+      peerDev.className = 'device ' + UI.osClass(p.ico || p.os);
       if (UI.phoneWall && p.phone) peerDev.style.setProperty('--phone-wall', UI.phoneWall);
       else peerDev.style.removeProperty('--phone-wall');
       linkLine.className = 'hero-link' + (connected ? ' up' : '');
       const ble = s.net && s.net.transport === 'ble';
-      linkText.textContent = connected ? (l.rtt != null ? l.rtt + ' ms · ' : '') + UI.via(s)
+      linkText.textContent = connected ? (l.rtt != null ? l.rtt + ' ms, ' : '') + UI.via(s)
         : s.pairing ? t('Pairing…') : s.paired ? t('Connecting…') : t('Not connected');
       const bad = l.state === 'identity_changed';
       status.textContent = bad ? t('This {kind} looks different now. Forget it and pair again.', { kind: t(p.kind) })
@@ -299,7 +304,7 @@ UI.tab({
           if (take) take.disabled = busy;
           const match = st && st.code ? UI.button(t('Codes match'), () => api.confirmCode(), 'small primary') : null;
           if (btn && dev.invited && !busy) focus = btn;
-          const where = many ? routes.map((x) => x.address).join(' · ') : dev.address;
+          const where = many ? routes.map((x) => x.address).join(', ') : dev.address;
           const hint = !st || st.ok ? dev.invited ? t('{address} · wants to connect', { address: where }) : where
             : st.code ? t('Check the code: {code} (the same on {name}?)', { code: st.code.slice(0, 3) + ' ' + st.code.slice(3), name: dev.name })
               : st.text;
@@ -309,7 +314,7 @@ UI.tab({
             match, btn, take], { literal: true });
           if (st && st.fail) r.hint.classList.add('bad');
           if (st && st.code) r.hint.classList.add('code-hint');
-          r.querySelector('.text').prepend(UI.osIcon(dev.os));
+          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dev) : dev.os));
           r.classList.add('with-ico');
           if (!many || online || isKnown || (st && !st.fail)) return [r];
           // The network rows: the adapter here and the address there; the one picked becomes its route.
@@ -317,7 +322,7 @@ UI.tab({
             const b = UI.button(pairLabel, () => go(dev, 'pair', () => api.pair(dev.id, x.address)), 'small' + (dev.invited ? ' primary' : ''));
             b.disabled = (busy && !st) || connected;
             if (dev.invited && !busy && !focus) focus = b;
-            const sub = UI.row(x.via ? x.via + ' · ' + x.address : x.address, x.local ? t('From {address} here', { address: x.local }) : '', [b], { literal: true });
+            const sub = UI.row(x.via ? x.via + ', ' + x.address : x.address, x.local ? t('From {address} here', { address: x.local }) : '', [b], { literal: true });
             sub.classList.add('route-row');
             return sub;
           })];
@@ -356,7 +361,7 @@ UI.tab({
           UI.button(t('Forget'), x.forget, 'small'),
         ], { literal: true });
         if (route && route.missed) r.hint.classList.add('bad');
-        r.querySelector('.text').prepend(UI.osIcon(x.os));
+        r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(x) : x.os));
         r.classList.add('with-ico');
         return r;
       }) : [UI.row(t('Nothing paired yet'), t('Pair with a computer in Found nearby.'))]));

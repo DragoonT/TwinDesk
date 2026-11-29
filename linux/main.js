@@ -13,6 +13,7 @@ try {
   if (typeof m.enableCompileCache === 'function') m.enableCompileCache();
 } catch {}
 const Mods = require('../shared/modules.js'); // General › Modules: the ones off at start aren't loaded
+const FolderMenu = require('../shared/foldermenu.js'); // the file manager's Share this folder
 let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
@@ -31,7 +32,7 @@ const I18n = require('../shared/i18n.js');
 let i18n = I18n.create('en');
 const t = (...args) => i18n.t(...args);
 const store = require('./store');
-const { Discovery, interfaces, isIPv4, ipToInt } = require('./discovery');
+const { Discovery, interfaces, isIPv4, defaultIface, rankAddresses, ifaceChoices } = require('./discovery');
 const Link = require('./link');
 const Peer = require('./peer');
 const { Server } = require('./server');
@@ -65,6 +66,7 @@ const PcApps = require('./pcapps');
 const PeerApps = require('./peerapps');
 const desktopApps = require('./desktopapps');
 const loopback = require('./loopback');
+loopback.usePids(() => require('electron').app.getAppMetrics().map((m) => m.pid)); // TwinDesk's own streams stay out of what Send sound captures
 const autostart = require('./autostart');
 const { PairSync } = require('./pairsync');
 const { PhoneLink } = require('./phone-link');
@@ -111,6 +113,7 @@ if (!app.requestSingleInstanceLock()) {
   // "twindesk --mac-app=<id>": open that app instead; the file managers' Send to, --send-files.
   app.on('second-instance', (_e, argv) => {
     if (sendTo && sendTo.handle(argv)) return;
+    if (shareFolderArg(argv)) return; // the file manager's Share this folder
     if (!openMacAppArg(argv)) showMain();
   });
   app.whenReady().then(start);
@@ -128,6 +131,8 @@ let settings = null;
 let awake = null; // shared/keepawake.js
 let device = null;
 let drive = null; // File Sharing › TwinDesk Drive (shared/drive-host.js), only once it's on
+let folders = null; // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js)
+let drop = null; // Drop: one conversation with every device (shared/drop-host.js)
 let screen = null;
 let clip = null;
 let wlClipboardMissing = false;
@@ -249,7 +254,18 @@ function start() {
   // General › Keep the display awake while a computer is connected (shared/keepawake.js, #240).
   awake = require('../shared/keepawake.js').keepAwake(() => settings.app.keepAwake !== false && link && link.status.state === 'connected' && !(link.current && P.isPhoneOs(link.current.os)));
   link.setPlain(settings.files.plain === true); // Files › Encrypt file transfers
-  if (settings.drive.on) loadDrive();
+  if (settings.drive.on || (settings.drive.folders || []).length) loadDrive(); // Drive, or shared folders
+  // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
+  drop = require('../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.LINUX, settings: () => settings, save: saveSettings, push: pushState, link }, () => mainWin);
+  // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet the file manager's Share folder opens.
+  folders = require('../shared/folders-host.js').foldersHost({
+    settings: () => settings, save: saveSettings, push: pushState, getDrive: () => drive, folders: () => folders, loadDrive,
+    phoneShare: () => { const h = hub || (phoneLink ? loadHub() : null); return h && h.share; },
+    devices: () => (() => { const v = peerView(); return v && v.id ? [{ id: v.id, name: v.name, os: v.os }] : []; })(),
+    pick: async () => { const r = await require('electron').dialog.showOpenDialog(mainWin, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? '' : r.filePaths[0] || ''; },
+    show: () => goTab('files'),
+    open: (f) => require('electron').shell.openPath(f),
+  });
   // The files engine (shared/fx2.js) stays up while another TwinDesk computer is on the network: a
   // session with it then starts without waiting for it. Alone, it isn't running at all.
   const fx2Nearby = () => { if (link.fx2) link.fx2.need('nearby', discovery.found.size > 0); };
@@ -313,14 +329,14 @@ function start() {
     if (settings.app.localApi) applyLocalApi();
   }
   screen.fileDrop = fileDrop;
-  sound = new Sound({ link, settings, onChange: pushState });
+  sound = new Sound({ link, settings, save: saveSettings, onChange: pushState }); // save: the mixer's routes (shared/sound-route.js)
   loadMic();
   smb = new Smb({ link, settings, save: saveSettings, onChange: pushState });
   loadTerminal(); // only while it's on
   sshd = new Sshd({ link, settings, save: saveSettings, onChange: pushState });
   // The helper: X11 (XInput2 + XTest), or on Wayland its uinput backend when /dev/uinput is ours.
   helper = new Helper(() => system.inputBlocker(session));
-  if (require('../shared/edition.js').fullKvm()) require('./fullkvm/manager.js').attach({ helper }); // the Full KVM build: its tab and service (docs/full-kvm.md)
+  if (require('../shared/edition.js').fullKvm()) require('./fullkvm/manager.js').attach({ helper, link, name: () => device.name, settings: () => settings, save: saveSettings }); // the Full KVM build: its tab and service (docs/full-kvm.md)
   fileRecv = new FileRecv({ link, helper, settings, onChange: pushState });
   hud = new Hud(() => settings);
   const dragRecv = new DragRecv({ link, helper, settings, isDriven: () => kvm && kvm.mode === 'driven', popup: (kind, text) => hud.show(kind, text), onChange: pushState });
@@ -474,7 +490,7 @@ function start() {
 
   createTray();
   if (!startHidden) createMainWindow(); // in the tray: made when it's first opened
-  if (!sendTo.handle(process.argv)) openMacAppArg(process.argv);
+  if (!sendTo.handle(process.argv) && !shareFolderArg(process.argv)) openMacAppArg(process.argv);
   checkFirewall();
   if (process.argv.includes('--test-monitor')) screen.open(true); // dev: ?test=1 pattern
 }
@@ -845,12 +861,24 @@ function loadTerminal() {
 
 function setupHub(pl) {
   phoneLink = pl;
-  const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether;
+  const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether || !!(settings.drive.folders || []).length; // shared folders: the phone's are served
   pl.on('client', (ctx) => P.isPhoneOs(ctx.os) && !hub && anyOn() && loadHub());
   // The phone shares a folder: loaded for it (its listener comes with it, so this one passes it on).
   pl.on(`t:${P.T.SHARE_OFFER}`, (m, ctx) => ctx && ctx.os === P.OS.ANDROID && !hub && loadHub().share && hub.share.onOffer(m));
   pl.on(`t:${P.T.SHARE_SET}`, (m, ctx) => ctx && ctx.os === P.OS.ANDROID && !hub && loadHub().share && hub.share.act('serve', { on: !!m.serve }));
   pl.on('t:tether.state', (m, ctx) => ctx && ctx.os === P.OS.ANDROID && m.can === true && !hub && loadHub().tether && hub.tether._state(m)); // a phone that can take Internet over USB (shared/tether.js)
+}
+
+// Share this folder from the file manager's menu (shared/foldermenu.js): `--td share <folder>`.
+function shareFolderArg(argv) {
+  const dir = FolderMenu.fromArgv(argv);
+  if (dir === null) return false;
+  if (dir && settings) shareFolder(dir);
+  return true;
+}
+
+function shareFolder(dir) {
+  if (folders) folders.ask(dir); // the sheet: which devices (shared/folders-host.js)
 }
 
 function loadHub() {
@@ -924,6 +952,7 @@ function setupNet(guest) {
     // Connect with hotspot (a phone): it switches its hotspot on, this computer joins it (the Overview asks
     // for its name and password once; joinHotspot).
     hotspot: (why, peerOs) => peerOs === P.OS.ANDROID && why === 'hotspot',
+    fallback: () => settings.net.fallback === true, // General › Network fallback
     cable: () => {
       const c = link.current;
       return !!c && c.os === P.OS.ANDROID && !!wired && wired.toCable(c.deviceId);
@@ -961,6 +990,7 @@ function setupNet(guest) {
     applyBle();
   });
   link.on('transport', () => {
+    net.transport(); // Network fallback: a link when the network dropped
     applyBle(); // on Wi-Fi or a cable now: no more looking, the Bluetooth fallback stays
     pushState();
     screen.policy();
@@ -1374,9 +1404,11 @@ function buildState() {
     iosSign: iosSign ? iosSign.view : null, // TwinDesk iPhone
     mount: { ...(phoneDrive ? phoneDrive.view : {}), on: settings.mount.on },
     drive: drive ? drive.view() : { on: false, folder: settings.drive.folder || path.join(os.homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder },
+    folders: folders ? folders.view() : null, // File Sharing › Shared folders, and the Share folder sheet
+    drop: drop ? drop.state() : null, // Drop (shared/drop-host.js): the page asks for the room when rev changes
     // Calls, Messages and Photos: the settings alone until the hub is loaded (setupHub).
     hub: hub ? hub.view : { ...settings.hub, connected: false },
-    net: { ...(net ? net.view : {}), relay: { ...require('../shared/relay.js').clean(settings.net.relay), ...require('../shared/relay.js').view() }, ...hotspotView(), side: wifi ? wifi.side : null, location: false, ble: settings.net.ble, blePc: settings.net.blePc, bleWifiOff: settings.net.bleWifiOff, bleOff, radio: bleHost ? bleHost.radio : bleGuest ? bleGuest.state : 'off', transport: link.current ? link.current.transport : '', lan: lanType(link.current && link.current.address), tailscale: settings.net.tailscale !== false, tailnet: require('../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true },
+    net: { ...(net ? net.view : {}), relay: { ...require('../shared/relay.js').clean(settings.net.relay), ...require('../shared/relay.js').view() }, ...hotspotView(), side: wifi ? wifi.side : null, location: false, ble: settings.net.ble, blePc: settings.net.blePc, bleWifiOff: settings.net.bleWifiOff, bleOff, radio: bleHost ? bleHost.radio : bleGuest ? bleGuest.state : 'off', transport: link.current ? link.current.transport : '', lan: lanType(link.current && link.current.address), tailscale: settings.net.tailscale !== false, tailnet: require('../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true, fallback: settings.net.fallback === true, iface: settings.net.iface || '', ifaces: ifaceChoices() },
   };
 }
 
@@ -1420,9 +1452,7 @@ const qrKnows = (nonce) => !!qrPair && typeof nonce === 'string' && nonce === qr
 
 function ownAddresses() {
   const peer = String(link.snapshot().link.address || '').replace(/^::ffff:/, '');
-  const onPeerNet = (i) => isIPv4(peer) && ((ipToInt(i.address) ^ ipToInt(peer)) & ipToInt(i.netmask)) === 0;
-  const rank = (i) => (onPeerNet(i) ? 0 : /^(docker|br-|veth|virbr|tun|tap|wg|tailscale|zt|vmnet|vboxnet)/.test(i.name) ? 3 : /^(en|eth)/.test(i.name) ? 1 : /^wl/.test(i.name) ? 2 : 2);
-  return interfaces().sort((a, b) => rank(a) - rank(b)).map((i) => i.address);
+  return rankAddresses(interfaces(), { peer, prefer: settings.net.iface || '', def: defaultIface() }); // #350
 }
 
 function onKvmChange() {

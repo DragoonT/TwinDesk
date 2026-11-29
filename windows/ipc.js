@@ -21,6 +21,14 @@ function setupIpc(ctx) {
   };
 
   handle('getState', () => ctx.buildState());
+  // Biometric unlock from this PC (shared/unlock-client.js): Unlock other computers, and Unlock.
+  handle('unlocker', (op, arg) => {
+    const u = ctx.unlocker && ctx.unlocker();
+    if (!u) return null;
+    if (op === 'on') return u.setOn(arg === true);
+    if (op === 'unlock') return u.want(String(arg));
+    return u.state();
+  });
   // A local UI preference: never synchronized to another device.
   handle('setLanguage', (language) => {
     if (!require('../shared/i18n.js').savedLanguage(language)) return;
@@ -174,6 +182,10 @@ function setupIpc(ctx) {
     if (partial && 'phoneMedia' in partial && ctx.nowPlaying) ctx.nowPlaying.apply(); else if (partial && 'phoneMedia' in partial) ctx.loadNowPlaying();
     if (partial && 'phoneBt' in partial && ctx.btAudio) ctx.btAudio.apply(); else if (partial && 'phoneBt' in partial) ctx.loadBtAudio();
   }));
+  // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
+  // this computer's own speakers' volume (read with no level).
+  handle('soundRoute', (o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && Array.isArray(o.outs)) sound.setRoute(o.dir === 'in' ? 'in' : 'out', o.outs); ctx.push(); });
+  handle('soundVolume', (level) => require('../shared/sound-local.js').volume(process.platform, kvm.helper, level).catch(() => ({ volume: null })));
   handle('phoneMedia', (m) => m && ctx.nowPlaying && ctx.nowPlaying.control(String(m.a || ''), m.pos));
   handle('phoneBtPick', (id) => typeof id === 'string' && id && ctx.btAudio && ctx.btAudio.pick(id));
   // Camera tab: the other computer's camera here, this one's there (shared/camshare.js).
@@ -248,6 +260,8 @@ function setupIpc(ctx) {
     if (!r.canceled && r.filePaths[0]) await setDriveFolder(r.filePaths[0]);
   });
   handle('resetDriveFolder', () => setDriveFolder(''));
+  // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js).
+  for (const n of ['folderShare', 'folderSheet', 'folderAdd', 'folderRemove', 'folderDevices', 'folderAccept', 'folderDecline', 'folderOpen']) handle(n, (a) => { const f = ctx.folders && ctx.folders(); return f ? f.actions[n](a) : undefined; });
   handle('openDriveFolder', () => { const d = ctx.getDrive(); if (d) shell.openPath(d.folder()); });
   // Send files (paths from the drop zone or Choose…), notifications.
   const sendFiles = (paths) => {

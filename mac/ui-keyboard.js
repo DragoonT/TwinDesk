@@ -7,7 +7,7 @@ UI.tab({
   id: 'keyboard',
   group: 'Input',
   order: 30,
-  for: ['computer', 'android'], // iOS takes no mouse or keyboard from an app (shared/ui-kinds.js)
+  for: ['computer', 'android', 'tv'], // iOS takes no mouse or keyboard from an app (shared/ui-kinds.js)
   title: I18n.t('Keyboard'),
   desc: I18n.t('Type on whichever computer the pointer is on.'),
   color: 'linear-gradient(#d1d1d6, #8e8e93)',
@@ -33,9 +33,12 @@ UI.tab({
       UI.card(I18n.t('Hotkey'), [hotkeyRow, switchRow], { cls: 'keep-on' }),
       UI.pair(UI.dir('m2w', [shortcutsRow]), UI.dir('w2m', [otherHotkey, swapRow])),
     );
+    const modMap = UI.modMapCard ? UI.modMapCard() : null; // Modifier keys (shared/ui-modmap.js)
+    if (modMap) body.append(modMap.el);
 
     return (s) => {
       if (!s.kvm) return;
+      if (modMap) modMap.update(s);
       const p = UI.peer(s);
       const [kind, text] = UI.kvmStatus(s);
       status.className = `note ${kind}`;

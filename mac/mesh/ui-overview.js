@@ -154,13 +154,13 @@ UI.tab({
             const direct = Array.isArray(dv.direct) ? dv.direct.length : 0;
             const state = dv.state === 'via' ? tr('via {name}', { name: (dv.via || []).join(', ') || tr('another device') }) : dv.connected ? (dv.rtt != null ? `${dv.rtt} ms` : tr('Connected'))
               : dv.state === 'waiting' ? tr('Waiting for it to connect') : dv.state === 'connecting' || dv.state === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
-            const hint = [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(' · ');
+            const hint = [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(', ');
             const r = UI.row(dv.name || tr('Device'), hint, [
               dv.selected ? el('span', { class: 'pill good', text: tr('In use') }) : null,
               dv.connected && !dv.selected ? UI.button(tr('Use'), () => api.selectPeer(dv.id), 'small') : null,
               dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(dv.id), 'small'),
             ], { literal: true });
-            r.querySelector('.text').prepend(UI.osIcon(dv.os));
+            r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dv) : dv.os));
             r.classList.add('with-ico');
             return r;
           })
@@ -201,7 +201,7 @@ UI.tab({
           const btn = label && UI.button(tr(label), () => api.pairWith(dev.id), `small${dev.invited ? ' primary' : ''}`);
           const r = UI.row(dev.name, dev.invited ? tr('{address} · wants to connect', { address: dev.address }) : dev.address,
             [online ? el('span', { class: 'pill good', text: tr('Connected') }) : known ? el('span', { class: 'pill muted', text: tr('Paired') }) : null, btn], { literal: true });
-          r.querySelector('.text').prepend(UI.osIcon(dev.os));
+          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dev) : dev.os));
           r.classList.add('with-ico');
           return r;
         });
@@ -212,12 +212,12 @@ UI.tab({
       // hero
       macName.textContent = s.macName;
       peerName.textContent = c ? c.name : p.Name;
-      peerDev.className = `device ${UI.osClass(p.os)}`;
+      peerDev.className = `device ${UI.osClass(p.ico || p.os)}`;
       if (UI.phoneWall && p.phone) peerDev.style.setProperty('--phone-wall', UI.phoneWall);
       else peerDev.style.removeProperty('--phone-wall');
       linkLine.className = `hero-link ${c ? 'up' : ''}`;
       const connecting = ['connecting', 'reconnecting'].includes(g.status.state);
-      linkText.textContent = c ? `${c.rttMs != null ? `${c.rttMs} ms · ` : ''}${UI.via(s)}`
+      linkText.textContent = c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
         : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected');
       const inp = s.input || { where: 'home' };
       const bad = s.serverError || (g.status.state === 'identity_changed' && tr(g.status.message || ''));
@@ -267,7 +267,7 @@ UI.tab({
               // Switch to it (nearby): whatever the session is now, it ends.
               !online && near.has(x.id) ? UI.button(c ? tr('Switch') : tr('Connect'), () => api.pairWith(x.id), 'small') : null,
               UI.button(tr('Forget'), () => api.forget(x.id), 'small')], { literal: true });
-          r.querySelector('.text').prepend(UI.osIcon(x.os));
+          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(x) : x.os));
           r.classList.add('with-ico');
           return r;
         })

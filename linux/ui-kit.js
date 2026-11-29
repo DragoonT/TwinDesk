@@ -163,7 +163,8 @@ const UI = {
     row.setHint = (t) => {
       if (!literal && String(t || '').includes('{')) hintEl.dataset.peer = t;
       else delete hintEl.dataset.peer;
-      hintEl.textContent = fill(t || '');
+      const text = fill(t || '');
+      if (hintEl.textContent !== text) hintEl.textContent = text; // the same text: left alone (no repaint)
       hintEl.hidden = !t;
     };
     if (onClick) {
@@ -188,7 +189,7 @@ const UI = {
     const fill = (value) => literal ? value || '' : UI.fill(value);
     const n = UI.el('div', { class: `note ${kind}`, text: fill(text) });
     if (literal) n.dataset.literal = '';
-    n.set = (t) => { n.textContent = fill(t || ''); n.hidden = !t; };
+    n.set = (t) => { const v = fill(t || ''); if (n.textContent !== v) n.textContent = v; n.hidden = !t; }; // the same text: left alone (no repaint)
     return n;
   },
 
@@ -304,7 +305,8 @@ const UI = {
     const Name = name.charAt(0).toUpperCase() + name.slice(1);
     return {
       os, same, me, name, Name, phone: os === 'android' || os === 'ios', iphone: os === 'ios',
-      kind: KIND[os],
+      tv: !!(UI.isTv && UI.isTv(s)), ico: UI.isTv && UI.isTv(s) ? 'tv' : os, // TwinDesk TV (shared/ui-kinds.js)
+      kind: UI.isTv && UI.isTv(s) ? 'TV' : KIND[os],
       them: name, us: me, the: name, there: name, There: Name, // older templates
       toMe: name + ' → ' + me,
       fromMe: me + ' → ' + name,
@@ -380,7 +382,7 @@ const UI = {
   isIphone: (s) => !!(s && s.peerSession && s.peerSession.os === 'ios'),
 
   // Small device glyph by OS: 'mac' | 'win' | 'linux' | 'android'.
-  osClass: (os) => (os === 'mac' ? 'mac' : os === 'android' || os === 'ios' ? 'phone' : os === 'linux' ? 'pc linux' : 'pc'),
+  osClass: (os) => (os === 'mac' ? 'mac' : os === 'tv' ? 'tv' : os === 'android' || os === 'ios' ? 'phone' : os === 'linux' ? 'pc linux' : 'pc'),
   // An app's icon in a grid: its own, else (none, or it doesn't load) TwinDesk's, light or dark as the appearance.
   appIcon(src) {
     const fallback = matchMedia('(prefers-color-scheme: dark)').matches ? 'assets/sidebar-icon@2x.png' : 'assets/sidebar-icon-light@2x.png';
@@ -389,7 +391,7 @@ const UI = {
     return img;
   },
   osIcon(os) {
-    return UI.el('span', { class: `os-ico ${UI.osClass(os)}`, attrs: { 'aria-label': os === 'mac' ? 'Mac' : os === 'linux' ? 'Linux' : os === 'ios' ? 'iPhone' : os === 'android' ? 'Phone' : 'PC' } });
+    return UI.el('span', { class: `os-ico ${UI.osClass(os)}`, attrs: { 'aria-label': os === 'mac' ? 'Mac' : os === 'linux' ? 'Linux' : os === 'ios' ? 'iPhone' : os === 'android' ? 'Phone' : os === 'tv' ? 'TV' : 'PC' } });
   },
 
   // Two equal direction cards, always Mac → PC then PC → Mac.

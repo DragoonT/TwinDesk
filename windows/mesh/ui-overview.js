@@ -188,12 +188,12 @@ UI.tab({
       pcName.textContent = s.device.name;
       const p = UI.peer(s);
       macName.textContent = s.peer ? s.peer.name : t('The other computer');
-      peerDev.className = 'device ' + UI.osClass(p.os);
+      peerDev.className = 'device ' + UI.osClass(p.ico || p.os);
       if (UI.phoneWall && p.phone) peerDev.style.setProperty('--phone-wall', UI.phoneWall);
       else peerDev.style.removeProperty('--phone-wall');
       linkLine.className = 'hero-link' + (connected ? ' up' : '');
       const ble = s.net && s.net.transport === 'ble';
-      linkText.textContent = connected ? (l.rtt != null ? l.rtt + ' ms · ' : '') + UI.via(s)
+      linkText.textContent = connected ? (l.rtt != null ? l.rtt + ' ms, ' : '') + UI.via(s)
         : s.pairing ? t('Pairing…') : s.paired ? t('Connecting…') : t('Not connected');
       const bad = l.state === 'identity_changed';
       status.textContent = bad ? t('This {kind} looks different now. Forget it and pair again.', { kind: t(p.kind) })
@@ -300,16 +300,16 @@ UI.tab({
           // On several networks (a cable and Wi-Fi): one row per network, each with its own Connect.
           const routes = dev.os === 'android' || dev.os === 'ios' ? [] : dev.routes || [];
           const many = routes.length > 1 && !!btn;
-          const where = routes.length > 1 ? routes.map((x) => x.address).join(' · ') : dev.address;
+          const where = routes.length > 1 ? routes.map((x) => x.address).join(', ') : dev.address;
           const r = UI.row(dev.name, dev.invited ? t('{address} · wants to connect', { address: where }) : where, [
             online ? el('span', { class: 'pill good', text: t('Connected') }) : isKnown ? el('span', { class: 'pill muted', text: t('Paired') }) : null, many ? null : btn, take], { literal: true });
-          r.querySelector('.text').prepend(UI.osIcon(dev.os));
+          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dev) : dev.os));
           r.classList.add('with-ico');
           if (!many) return [r];
           return [r, ...routes.map((x) => {
             const b = UI.button(btn.textContent, () => api.pair(dev.id, x.address), 'small' + (dev.invited ? ' primary' : ''));
             b.disabled = busy;
-            const sub = UI.row(x.via ? x.via + ' · ' + x.address : x.address, x.local ? t('From {address} here', { address: x.local }) : '', [b], { literal: true });
+            const sub = UI.row(x.via ? x.via + ', ' + x.address : x.address, x.local ? t('From {address} here', { address: x.local }) : '', [b], { literal: true });
             sub.classList.add('route-row');
             return sub;
           })];
@@ -341,7 +341,7 @@ UI.tab({
           const cursor = d.connected ? UI.switch((v) => api.setLinkedFor(d.id, v), { label: t('Cursor') }) : null;
           if (cursor) cursor.set(on);
           const r = UI.row(d.name || t('Device'), d.connected && !on ? t('{status} · Cursor sharing is off for it', { status: hint }) : hint, [pill || viaPill, cursor, use, forget], { literal: true });
-          r.querySelector('.text').prepend(UI.osIcon(d.os));
+          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(d) : d.os));
           r.classList.add('with-ico');
           return r;
         });
@@ -372,7 +372,7 @@ UI.tab({
           !online && x.connect ? UI.button(live ? t('Switch') : t('Connect'), x.connect, 'small') : null,
           UI.button(t('Forget'), x.forget, 'small'),
         ], { literal: true });
-        r.querySelector('.text').prepend(UI.osIcon(x.os));
+        r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(x) : x.os));
         r.classList.add('with-ico');
         return r;
       }) : [UI.row(t('Nothing paired yet'), t('Pair with a computer in Found nearby.'))]));

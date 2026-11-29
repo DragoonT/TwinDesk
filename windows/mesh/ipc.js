@@ -184,6 +184,10 @@ function setupIpc(ctx) {
     if (partial && 'phoneMedia' in partial && ctx.nowPlaying) ctx.nowPlaying.apply();
     if (partial && 'phoneBt' in partial && ctx.btAudio) ctx.btAudio.apply(); else if (partial && 'phoneBt' in partial) ctx.loadBtAudio();
   }));
+  // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
+  // this computer's own speakers' volume (read with no level).
+  handle('soundRoute', (o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && Array.isArray(o.outs)) sound.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); ctx.push(); });
+  handle('soundVolume', (level) => require('../../shared/sound-local.js').volume(process.platform, kvm.helper, level).catch(() => ({ volume: null })));
   handle('phoneMedia', (m) => m && ctx.nowPlaying && ctx.nowPlaying.control(String(m.a || ''), m.pos));
   handle('phoneBtPick', (id) => typeof id === 'string' && id && ctx.btAudio && ctx.btAudio.pick(id));
   handle('setTerminal', (partial) => {
@@ -218,6 +222,8 @@ function setupIpc(ctx) {
     if (!r.canceled && r.filePaths[0]) await setDriveFolder(r.filePaths[0]);
   });
   handle('resetDriveFolder', () => setDriveFolder(''));
+  // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js).
+  for (const n of ['folderShare', 'folderSheet', 'folderAdd', 'folderRemove', 'folderDevices', 'folderAccept', 'folderDecline', 'folderOpen']) handle(n, (a) => { const f = ctx.folders && ctx.folders(); return f ? f.actions[n](a) : undefined; });
   handle('openDriveFolder', () => { const d = ctx.getDrive(); if (d) shell.openPath(d.folder()); });
   // Send files (paths from the drop zone or Choose…), notifications.
   const sendFiles = (paths) => {
@@ -421,9 +427,35 @@ function setupIpc(ctx) {
     if (ctx.pcScreen.mode !== 'off') ctx.pcScreen.setMode('off'); // Bluetooth can't carry the screen
   });
 
+  // Multi-device › Phones (shared/mesh-manage.js): phones may manage this computer; one phone revoked.
+  handle('setManage', (o) => {
+    const m = ctx.manage && ctx.manage();
+    if (!m || !o || typeof o !== 'object') return;
+    if (typeof o.on === 'boolean') m.setOn(o.on);
+    if (typeof o.id === 'string' && typeof o.revoked === 'boolean') m.setRevoked(o.id, o.revoked);
+    // Mesh managers (Multi-device): make a device one, with its permissions, or not (perms null).
+    if (o.manager && typeof o.manager.id === 'string') m.setManager(o.manager.id, o.manager.perms === null ? null : o.manager);
+    // The Mesh manager tab: an action on a computer of the mesh.
+    if (o.act && typeof o.act.to === 'string') return m.act(o.act.to, String(o.act.do), { dev: String(o.act.dev || '') });
+  });
+  // Biometric unlock from this computer (shared/unlock-client.js): Unlock other computers, and Unlock.
+  handle('unlocker', (op, arg) => {
+    const u = ctx.unlocker && ctx.unlocker();
+    if (!u) return null;
+    if (op === 'on') return u.setOn(arg === true);
+    if (op === 'unlock') return u.want(String(arg));
+    return u.state();
+  });
+
   // The matrix (shared/ui-matrix.js): one of this computer's own cells, its pair with a device one way. The
   // selected device's pair is the settings (the pages show it: pairsync-mesh.js tells it), any other's its
   // saved pair (shared/consent.js tells it).
+  // Notifications › Across devices: any cell, set where each end keeps it (shared/mesh-edges.js setCell).
+  handle('setCell', (from, to, feature, on) => {
+    const e = ctx.edges && ctx.edges();
+    if (e && typeof from === 'string' && typeof to === 'string' && typeof feature === 'string' && typeof on === 'boolean') e.setCell(from, to, feature, on);
+    ctx.push();
+  });
   handle('setConsent', (id, feature, dir, on) => {
     const c = ctx.consent && ctx.consent();
     const F = require('../pairsync').FEATURES;

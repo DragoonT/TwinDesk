@@ -8,6 +8,7 @@ package com.twindesk.android
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
         Core.get(this).adb.check() // back from Settings: is wireless debugging on now?
         Core.get(this).hub.let { if (it.callsOn || it.messagesOn || it.mediaOn || it.filesOn) it.permsChanged() }
         Core.get(this).share.let { if (it.on && it.serving != it.allowed) it.core.bg.execute { it.sync() } } // All files access just allowed (or taken away)
+        Core.get(this).unlock.opened() // opened from "is locked": the Unlock asks at once
     }
 
     override fun onPause() {
@@ -157,6 +159,7 @@ private enum class Tab(val title: String, val icon: ImageVector, val colors: Lis
     Notifications("Notifications", Ico.bell, grad(0xFFFF6961, 0xFFFF3B30), "Share"),
     Files("Files", Ico.files, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
     Rezume("ReZume", Ico.rezume, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
+    Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"), // one conversation with every device (Drop.kt)
     Sound("Sound", Ico.audio, grad(0xFFFF6482, 0xFFFF2D55), "More"),
     Media("Media", Ico.media, grad(0xFFFF6482, 0xFFBF5AF2), "More"),
     Camera("Camera", Ico.camera, grad(0xFFBF5AF2, 0xFF8944AB), "More"),
@@ -180,6 +183,7 @@ private fun peerShown(core: Core, t: Tab): Boolean {
         Tab.Photos -> p.can("photos") || "photos" in mine
         Tab.FileAccess -> p.can("fs") || "fs" in mine
         Tab.Sound -> p.can("sound")
+        Tab.Remote -> p.can("trackpad") // a TwinDesk TV: its trackpad (PeerUi TvPad)
         else -> false // Calls, Mouse, Keyboard, Remote, ReZume, Media, Camera: a computer's
     }
 }
@@ -192,7 +196,7 @@ private fun ordered(core: Core): List<Tab> =
 // Arranged: the first pages shown, as many as chosen.
 private fun bottom(core: Core): List<Tab> = NavOrder.load(core.store)?.let { s -> ordered(core).filter { it.group != "bottom" && shown(core, it) }.take(s.bar) } ?: when {
     core.host != null -> listOf(Tab.Overview, Tab.Connection, Tab.Screen, Tab.Files)
-    peerMode(core) -> listOf(Tab.Overview, Tab.Connection, Tab.Screen, Tab.Files).filter { peerShown(core, it) }
+    peerMode(core) -> listOf(Tab.Overview, Tab.Connection, Tab.Remote, Tab.Screen, Tab.Files).filter { peerShown(core, it) }.take(4)
     else -> listOf(Tab.Connection, Tab.Screen, Tab.Files, Tab.Clipboard)
 }
 // Overview only while connected (elsewhere, Connection shows); with a phone, only what it can do.
@@ -221,6 +225,7 @@ private fun isOnPc(core: Core, t: Tab): Boolean = when (t) {
     Tab.Media -> core.pcMedia.now?.playing == true
     Tab.Camera -> core.adb.camera.on
     Tab.Rezume -> core.rezume.on
+    Tab.Drop -> core.drop.on
     Tab.Calls -> core.hub.callsOn
     Tab.Messages -> core.hub.messagesOn
     Tab.Photos -> core.hub.mediaOn
@@ -528,6 +533,11 @@ private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, 
 @Composable
 private fun Page(core: Core, v: Int, resumed: Int, tab: Tab, modifier: Modifier) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
+    // Drop: the conversation fills the page, which doesn't scroll (its messages do).
+    if (tab == Tab.Drop && !peerMode(core)) {
+        Column(modifier.fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp)) { Column(Modifier.widthIn(max = 820.dp).weight(1f)) { DropPage(core, v) } }
+        return
+    }
     Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp)) {
         Column(Modifier.widthIn(max = 820.dp)) {
             if (peerMode(core) && tab != Tab.Connection && tab != Tab.General && tab != Tab.About) PeerPage(core, v, tab.name)
@@ -547,6 +557,7 @@ private fun Page(core: Core, v: Int, resumed: Int, tab: Tab, modifier: Modifier)
                 Tab.Notifications -> NotificationsPage(core, v + resumed)
                 Tab.Files -> FilesPage(core, v)
                 Tab.Rezume -> RezumePage(core, v)
+                Tab.Drop -> Unit // above
                 Tab.Sound -> SoundPage(core, v)
                 Tab.Media -> MediaPage(core, v)
                 Tab.Camera -> CameraPage(core, v)
@@ -656,6 +667,12 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean) {
 
     // The computer's own controls (dev.state, DevCtl.kt): ring, lock, sleep, Bluetooth, Do not disturb, volume.
     if (!connection && host != null) ComputerCard(core, host.name)
+
+    // Biometric unlock (Unlock.kt): the computer is locked, or asks; the fingerprint prompt opens here.
+    if (!connection && host != null) UnlockCard(core, host.name)
+
+    // Every computer of its mesh (MeshMgr.kt): wake, lock, restart… any of them, pairings, the layout.
+    if (!connection && host != null) MeshCard(core, v)
 
     // Shortcuts (Tiles.kt): its screen, voice typing, the touchpad, files… as tiles, edited here.
     if (!connection && host != null) TilesCard(core)
@@ -788,6 +805,9 @@ private fun ComputerCard(core: Core, name: String) {
     if (can.length() == 0) return
     MacCard(name) {
         MacRow("TwinDesk", tr("On {name}", "name" to name), true) { Text(theirs.ifEmpty { tr("Older") }, color = if (older) pal.bad else pal.muted, fontSize = 14.sp) }
+        // A laptop's battery (its dev.state, shared/devlocal.js); a desktop sends none.
+        val batt = c.optInt("battery", -1)
+        if (batt in 0..100) MacRow(batteryText(batt, c.optBoolean("charging")), tr("On {name}", "name" to name))
         val ringing = c.optBoolean("ringing")
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (can.optBoolean("ring")) ChipButton({ core.dev.ask(if (ringing) "ringStop" else "ring") }, Modifier.weight(1f)) {
@@ -806,6 +826,30 @@ private fun ComputerCard(core: Core, name: String) {
                 MacSlider(c.optDouble("volume").toFloat(), 0f..1f, 0, { "${(it * 100).toInt()}%" }) { core.dev.ask("volume", "level" to it.toDouble()) }
             }
         }
+    }
+}
+
+// Biometric unlock on Overview: Unlock while the computer is locked, and the prompt for what it asks.
+@Composable
+private fun UnlockCard(core: Core, name: String) {
+    @Suppress("UNUSED_VARIABLE") val v = core.version.collectAsState().value
+    val u = core.unlock
+    val act = LocalContext.current as? Activity
+    val p = u.pending
+    LaunchedEffect(p) { if (p != null && act != null) u.prompt(act) }
+    val s = u.state
+    if (!u.on || s == null) return
+    val line = u.note
+    if (!s.set && line.isEmpty()) return
+    MacCard(tr("Biometric unlock")) {
+        if (s.set) MacRow(name, when {
+            !s.on -> tr(s.off.ifEmpty { "Not available right now" })
+            s.locked -> tr("Locked")
+            else -> tr("Unlocked")
+        }, true) {
+            if (s.on && s.locked) ChipButton({ u.want() }, Modifier) { Text(tr("Unlock"), color = pal.text, maxLines = 1) }
+        }
+        if (line.isNotEmpty()) Text(line, color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
 }
 
@@ -1934,6 +1978,15 @@ private fun GeneralPage(core: Core, v: Int) {
                 Secondary(tr("Save")) { core.store.setDeviceName(dev); core.changed() }
             }
         }
+    }
+    // Biometric unlock (Unlock.kt): off until turned on here; a computer adds this phone from its Full KVM tab.
+    MacCard(tr("Biometric unlock")) {
+        val u = core.unlock
+        SwitchRow(tr("Biometric unlock"), when {
+            !u.supported() -> tr("Set up a fingerprint on this phone first")
+            u.on -> tr("Your fingerprint can unlock computers with Full KVM. Add this phone from the computer’s Full KVM tab")
+            else -> tr("Off: computers can’t ask this phone to unlock them")
+        }, u.on, first = true) { u.on = it }
     }
     MacCard(tr("Network and Bluetooth")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
