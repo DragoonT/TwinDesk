@@ -274,6 +274,22 @@
       // scrcpy's 12-byte packets. Only to a phone whose phone.info caps has 'mirror.native'.
       PHONE_MIRROR_WANT: 'phone.mirror.want', // computer->phone {on, key (a secret for the stream), maxSize, bitrate (b/s), fps} | {on, sync: true} (a keyframe now)
       PHONE_MIRROR_STATE: 'phone.mirror.state', // phone->computer {on, waiting (for Start on the phone), error, w, h (the picture), sw, sh (the screen, for phone.in)}
+      // A phone's screen through the computer that has it (an iPhone on its cable, an Android phone connected
+      // to it), seen and used from another computer through it (shared/phone-relay.js; ios.* from when only
+      // an iPhone came this way):
+      IOS_SCREEN_WANT: 'ios.screen.want', // viewer->Mac {on, id (its mesh id), key (a secret for the stream), pull (the viewer GETs it)} | {on, key, sync: true}
+      IOS_SCREEN_STATE: 'ios.screen.state', // Mac->viewer {key, on, error}
+      IOS_INPUT: 'ios.input', // viewer->Mac {id, key, op: touch {a, x, y} | scroll {x, y, hs, vs} | key {code, down} | button {b}} (x, y: 0…1 of the picture)
+      // Which iPhone is which on a USB cable, for the whole mesh (shared/ios-links.js):
+      IOS_LINKS: 'ios.links', // {links: {UDID: {phone (the app's device id, '' unlinked), name, at}}}
+      IOS_CABLE: 'ios.cable', // {phones: [{phone, udid, control (iOS 27: picture and input)}]}: the linked ones on the sender's cable now
+      // Apple's developer disk image from a Mac with Xcode, for a computer without it (shared/ios-ddi.js):
+      IOS_DDI_WANT: 'ios.ddi.want', // {id}
+      IOS_DDI_PART: 'ios.ddi.part', // {id, path (relative), off, data (base64)}
+      IOS_DDI_DONE: 'ios.ddi.done', // {id, files: [{path, size}]}
+      IOS_DDI_NONE: 'ios.ddi.none', // {id}: no Xcode there, or it failed
+      // The Android phones connected to the sender whose screen it serves to the mesh (shared/android-relay.js):
+      PHONE_SCREENS: 'phone.screens', // {phones: [{id, name}]}
       // What plays on the phone, for the Overview's media controls (shared/nowplaying.js, NowPlaying.kt):
       PHONE_MEDIA_WANT: 'phone.media.want', // computer->phone {on}: send phone.media (Audio › Media controls on Overview)
       PHONE_MEDIA: 'phone.media', // phone->computer {app, appName, title, artist, album, playing, duration, position, at, speed, next, prev, seek, art?} or {none, why?}; art (a data: URL) only when it changed
@@ -383,6 +399,9 @@
       // relay on the computer. An older phone never sends tether.state, so the computer offers nothing.
       TETHER: 'tether', // computer->phone {on: true, port, token} (its 127.0.0.1:<port> is the computer's relay) | {on: false}
       TETHER_STATE: 'tether.state', // phone->computer {can, state: 'off'|'ask'|'starting'|'on'|'error', why?}: as its session starts and on each change
+      // The phone's internet on this computer (#361, shared/phonenet.js, PhoneNet.kt):
+      PHONENET: 'phonenet', // computer->phone {on: true, token} | {on: false}
+      PHONENET_STATE: 'phonenet.state', // phone->computer {can, state: 'off'|'on'|'error', why, port, addrs: [IPv4], vpn}
       TETHER_SET: 'tether.set', // phone->computer {on}: switched off on the phone (its notification's Stop, or the VPN permission refused)
       // Signing TwinDesk for iPhone with the person's own Apple ID (shared/iossign.js, ios-signer/,
       // Signer.swift): the iPhone keeps the signing state, the computer's helper does the work.

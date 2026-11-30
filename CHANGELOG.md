@@ -9,9 +9,36 @@ switches on only when both sides have it ([how that's decided](docs/capabilities
 Numbers like (#143) are [issues and pull requests](https://github.com/InukaAsith/TwinDesk/issues).
 Everyone who sent code, reported a problem or tested is thanked under their version.
 
-## Next (unreleased)
+## 3.3.0 (unreleased)
 
 ### New
+- **iPhone over USB** (iOS 27 and later, Developer Mode): an iPhone on a computer's cable, its screen
+  and real touches, buttons and keys through the cable, on the Mac, Windows and Linux; and from any
+  other computer of the mesh through the one with the cable. The cable is linked to the iPhone's
+  TwinDesk app once (a Link prompt on the iPhone) and recognised on every computer after that. The
+  developer disk image comes from Xcode, a Mac of the mesh or the public mirror. On Linux without an
+  HEVC decoder the picture is converted with ffmpeg (#357 by [@icariantk](https://github.com/icariantk)).
+- **Phone's internet** (Connection, off by default, #361): this computer's browsers and most apps go
+  through the phone's mobile data, Wi-Fi or VPN (NetBird, WireGuard, a work VPN), on the same Wi-Fi or
+  the phone's hotspot, with no hotspot setup, root or per-app proxy. The system proxy points at
+  TwinDesk while it's on (Windows; Linux with GNOME's settings; elsewhere the card gives the address)
+  and comes back when it stops, when the phone goes, when TwinDesk exits, or at the next start after a
+  crash. Each connection proves the session's secret to the phone. Apps that ignore the system proxy
+  keep this computer's own network. Shows the data passed and whether the phone's VPN is up.
+- **Deck look and ready-made pages** (#362): Classic, Glass, Minimal or Big text to start from, then
+  solid, glass or outline tiles, text size, spacing, corners and background, previewed live on the
+  Deck page and drawn on Android and iPhone. Ready-made Media, Development, Gaming and Streaming pages
+  for the phone held sideways. A page or the whole Deck as a file to share, and Import (files,
+  folders and scripts of this computer are left out). On Android the media widget shows the cover,
+  and wide CPU, memory and heat widgets a graph of the last minutes.
+- **Enter sends in every app** (Phone windows › In every app, off, #359): with the phone's
+  Accessibility, Enter in any app presses the field's Send, Post, Reply or Comment, else its own
+  Enter action (search, go), else adds a new line; Shift+Enter is a new line. Linux gets Enter sends
+  with its keyboard on the phone, as Windows and the Mac had.
+- **Hide the on-screen keyboard** (Android › Keyboard, off, #359): while a computer is connected, a
+  tap in a text field leaves Android's keyboard closed.
+- **Mission Control key** (Mac): F3 on an Apple keyboard opens Recent apps on the phone (#358 by
+  [@rayjaywolf](https://github.com/rayjaywolf)).
 - **Modifier keys** (Keyboard, one-to-one, off by default): set how each modifier key from the other
   computer lands here, left and right apart, e.g. a Mac's left Option as this PC's left Ctrl while
   its right Option stays Alt. A key left As it is behaves as before, Swap Ctrl and Command included,
@@ -281,6 +308,14 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
   lists each network, and a paired computer has a Network menu: Automatic or one of them (#236 by MOVE).
 - **Mac with no display** (lid closed, monitor unplugged): screen sharing goes on through a TwinDesk
   virtual display until a real one is back (#219 by [@alexfoxtm](https://github.com/alexfoxtm), #184).
+- **German and Spanish** on every app: the computers, Android, iPhone and iPad, and TwinDesk Web,
+  each picked by the system language until one is chosen in General (German #368 by
+  [@pengusto](https://github.com/pengusto); Spanish asked for in #354 by [@xTony7](https://github.com/xTony7)).
+- **An Android phone's screen from any computer of the mesh**: the computer the phone is connected
+  to serves its screen to the others (touches, keys, Back and screen power go through), and answers
+  Debug for the phone with its own log, status, files and a screenshot (#363 by [@icariantk](https://github.com/icariantk)).
+- **Mac:** the Clipboard page notes that Handoff shares the clipboard too, and where to turn it off
+  if switching or pasting stalls right after a copy (#366 by [@pengusto](https://github.com/pengusto)).
 
 ### Fixes
 
@@ -403,6 +438,37 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
   Its drawing was checked in the Ubuntu VM; on-screen transparency wasn't (the VM's capture can't show it).
 - Phone app windows open and resize to a phone-like size (a multiple of 16, no shape past 22:9):
   some apps, a phone maker's Camera among them, stopped on odd sizes.
+- **Shared folders between computers** (found testing a Mac and Linux in Multi-device): a folder offered
+  to a computer with Drive off and no shared folder of its own now shows there to Accept (its engine
+  loads on the first offer), and on Windows and Linux the Shared folders buttons (Share, Accept,
+  Remove, devices) did nothing at all; checked live, files and deletes going both ways.
+- **ReZume between two computers:** the second to turn ReZume on now hears that the first is on (its
+  "on" was said while ReZume wasn't loaded there yet), so offers flow at once instead of only after
+  the first is switched off and on again.
+- The HUD's page failing to load (its files replaced by a package upgrade under the running app) is
+  logged instead of a crash report; the phone link no longer warns of a listener leak (#356's log).
+- **Mac:** a copy from another Apple device (Universal Clipboard) no longer blocks switching for
+  seconds: the helper reads it off TwinDesk's main thread, up to 3 s, so the other computer's switch
+  is still answered; a Mac that only receives no longer fetches it to compare. One-to-one and
+  Multi-device (#364, #365 and #367 by [@pengusto](https://github.com/pengusto)).
+- **Mac:** injected arrows, navigation keys, F1–F20 and the keypad carry the Fn and numeric-pad
+  flags a Mac keyboard gives them, so shortcuts such as Rectangle's ⌃⌥↑ work on the driven Mac (#369,
+  #370 by [@pengusto](https://github.com/pengusto)).
+- **Linux and Windows:** a focused phone window keeps only the side of the screen it touches from
+  crossing, as in Multi-device, instead of every edge; on native Wayland, where a window can't tell
+  where it is, it never holds the edge (#356).
+- Android's settings search index is up to date again (#371 by [@pengusto](https://github.com/pengusto)).
+
+### Thanks
+
+- [@icariantk](https://github.com/icariantk) for iPhone over USB (#357), tested on a four-computer mesh.
+- [@rayjaywolf](https://github.com/rayjaywolf) for the Mission Control key (#358).
+- [@harafuhub](https://github.com/harafuhub) for the phone's internet (#361) and the Deck look (#362) ideas.
+- [@neslokayaa](https://github.com/neslokayaa) for Enter and the on-screen keyboard (#359).
+- [@Ksanbah](https://github.com/Ksanbah) and [@iMohamedSamir](https://github.com/iMohamedSamir) for the reports and logs in #356.
+- [@pengusto](https://github.com/pengusto) for German (#368), the Universal Clipboard fixes (#365, #366, #367), the Mac key flags (#370) and the search index (#371).
+- [@icariantk](https://github.com/icariantk) for an Android phone's screen and log from any computer of the mesh (#363).
+- [@xTony7](https://github.com/xTony7) for asking for Spanish (#354).
 
 ## 3.2.1 (unreleased)
 

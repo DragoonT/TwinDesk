@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const chat = require('../../shared/phonechat.js');
 const { uhidKey } = require('../../shared/uhidkbd.js');
 const { Adb } = require('../adb');
 const { Session, ACTION } = require('../scrcpy');
@@ -691,10 +692,17 @@ class PhoneBridge extends EventEmitter {
     if (!isPhone(c)) return false;
     const audio = this.getSettings().audio || {};
     const views = this.views ? this.views.list() : [];
-    const adbOnly = views.some((v) => v.kind === 'app' || v.kind === 'camera') || !!audio.micReceive
+    const adbOnly = views.some((v) => v.kind === 'app' || v.kind === 'camera') || !!audio.micReceive || this.relayHeld > 0
       || !!(this.install && this.install.state === 'installing')
       || (this.mirrorVia === 'adb' && views.some((v) => v.kind === 'screen'));
     return Modes.need({ ph: this.getSettings().phone, known: this.known.has(c.deviceId), setup: this.setup, adbOnly });
+  }
+
+  // Another computer of the mesh shows this phone's screen through us (shared/android-relay.js): wireless
+  // debugging is needed while one does, whatever the modes here are.
+  relayHold(on) {
+    this.relayHeld = Math.max(0, (this.relayHeld || 0) + (on ? 1 : -1));
+    this._kick();
   }
 
   // Connection's Try Again / Set Up: set it up now, wanted or not.
@@ -856,6 +864,29 @@ class PhoneBridge extends EventEmitter {
     const swap = this.server.keySwap(this.getSettings());
     const code = swap ? P.mapKeyFromOtherPlatform(m.code) : m.code;
     const down = m.t === T.K_KEY_DOWN;
+    // Enter in a chat app sends (shared/phonechat.js), as on Windows and the Mac. Its release goes with it.
+    if (chat.isEnter(code)) {
+      if (!down && this.enterEaten) {
+        this.enterEaten = false;
+        return;
+      }
+      const views = this.views || {};
+      const ctl = this.ctl;
+      const ph = this.getSettings().phone || {};
+      if (down && chat.enter({
+        on: ph.enterSends !== false,
+        all: ph.enterAll === true,
+        pkg: views.activeApp,
+        shift: this.keys.held.has('ShiftLeft') || this.keys.held.has('ShiftRight'),
+        a11y: !!views.a11y,
+        phoneSend: (all) => this.server.sendToClient(all ? { t: T.PHONE_SEND, all: true } : { t: T.PHONE_SEND }),
+        tap: (k) => this.ctl === ctl && ctl.tap(k),
+        text: typeof ctl.text === 'function' ? (t) => ctl.text(t) : null,
+      })) {
+        this.enterEaten = true;
+        return;
+      }
+    }
     const e = this.keys.event(code, down);
     // Phone › Type as a hardware keyboard: a HID keyboard on the phone, its own layout (#123).
     if (uhidKey(this.ctl, (this.getSettings().phone || {}).uhid === true, code, down)) return;

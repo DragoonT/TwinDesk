@@ -222,6 +222,7 @@ function normalize(s) {
       // Keys in a phone window and on the phone (shared/phonechat.js): Enter sends in WhatsApp,
       // Instagram and Telegram (Shift+Enter a new line); the arrow keys swipe the screen.
       enterSends: bool(ph.enterSends, true),
+      enterAll: bool(ph.enterAll, false), // Enter sends in every app, through the phone's Accessibility (#359)
       uhid: bool(ph.uhid, false), // Type as a hardware keyboard (shared/uhidkbd.js)
       arrowSwipe: bool(ph.arrowSwipe, false),
       hover: bool(ph.hover, true), // the mouse hovers over the phone (#330); off: only presses and drags reach it
@@ -245,6 +246,7 @@ function normalize(s) {
       // Shared folders (shared/foldershare.js), both ways, off until switched on.
       shareMount: bool(hub.shareMount, false), shareServe: bool(hub.shareServe, false), shareFolder: typeof hub.shareFolder === 'string' ? hub.shareFolder.slice(0, 1000) : '',
       tether: bool(hub.tether, false), // Internet over USB (shared/tether.js)
+      phoneNet: bool(hub.phoneNet, false), // the phone's internet here (shared/phonenet.js, #361)
     },
     macApps: { on: bool(mca.on, false) }, // The other computer's apps open here (pair.sync 'apps' in) // The Mac may open this PC's apps (it shows them only if it accepts)
     // Setup screen: shown once. done: everything was ready, or 'Skip for now' was pressed; after that

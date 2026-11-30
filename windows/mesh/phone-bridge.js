@@ -692,10 +692,17 @@ class PhoneBridge extends EventEmitter {
     if (!isPhone(c)) return false;
     const audio = this.getSettings().audio || {};
     const views = this.views ? this.views.list() : [];
-    const adbOnly = views.some((v) => v.kind === 'app' || v.kind === 'camera') || !!audio.micReceive
+    const adbOnly = views.some((v) => v.kind === 'app' || v.kind === 'camera') || !!audio.micReceive || this.relayHeld > 0
       || !!(this.install && this.install.state === 'installing')
       || (this.mirrorVia === 'adb' && views.some((v) => v.kind === 'screen'));
     return Modes.need({ ph: this.getSettings().phone, known: this.known.has(c.deviceId), setup: this.setup, adbOnly });
+  }
+
+  // Another computer of the mesh shows this phone's screen through us (shared/android-relay.js): wireless
+  // debugging is needed while one does, whatever the modes here are.
+  relayHold(on) {
+    this.relayHeld = Math.max(0, (this.relayHeld || 0) + (on ? 1 : -1));
+    this._kick();
   }
 
   // Connection's Try Again / Set Up: set it up now, wanted or not.
@@ -870,10 +877,11 @@ class PhoneBridge extends EventEmitter {
       const ctl = this.ctl;
       if (down && chat.enter({
         on: (this.getSettings().phone || {}).enterSends !== false,
+        all: (this.getSettings().phone || {}).enterAll === true,
         pkg: views.activeApp,
         shift: this.keys.held.has('ShiftLeft') || this.keys.held.has('ShiftRight'),
         a11y: !!views.a11y,
-        phoneSend: () => this.server.sendToClient({ t: T.PHONE_SEND }),
+        phoneSend: (all) => this.server.sendToClient(all ? { t: T.PHONE_SEND, all: true } : { t: T.PHONE_SEND }),
         tap: (k) => this.ctl === ctl && ctl.tap(k),
         text: typeof ctl.text === 'function' ? (t) => ctl.text(t) : null,
       })) {
