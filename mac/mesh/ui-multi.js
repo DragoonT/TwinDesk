@@ -32,6 +32,27 @@ UI.tab({
     // An offline computer in the way: the pointer goes on to what is past it, or stops (a red line).
     const skipSw = UI.switch((v) => api.setMapSkip(v), { label: I18n.t('Skip computers that are not connected') });
     const skipRow = UI.row(I18n.t('Skip computers that are not connected'), '', [skipSw]);
+    // Use the whole edge (#376), one switch per device: a small device next to a big monitor takes
+    // that monitor's whole edge, positions scaled along both (off: only where the monitors meet).
+    const wholeBox = UI.el('div', { class: 'whole-edge' });
+    const wholeRows = new Map(); // device id -> { row, sw }
+    function drawWhole(lay, people, selfId) {
+      const ids = Object.keys(lay.map.world || {}).filter((id) => id !== selfId && people.has(id));
+      const on = new Set(lay.map.whole || []);
+      for (const [id, r] of wholeRows) if (!ids.includes(id)) { r.row.remove(); wholeRows.delete(id); }
+      for (const id of ids) {
+        let r = wholeRows.get(id);
+        const label = I18n.t('{name} uses the whole edge', { name: people.get(id).name });
+        if (!r) {
+          const sw = UI.switch((v) => api.setMapWhole(id, v), { label });
+          r = { sw, row: UI.row(label, I18n.t('The full side of the monitor it touches leads to it, scaled along the edge. Off: only where the monitors meet'), [sw], { literal: true }) };
+          wholeRows.set(id, r);
+          wholeBox.append(r.row);
+        }
+        r.row.label.textContent = label;
+        r.sw.set(on.has(id));
+      }
+    }
 
     function drawLayout(s) {
       const lay = s && s.layout;
@@ -41,6 +62,7 @@ UI.tab({
         if (d && d.id) people.set(d.id, { name: d.name || d.id.slice(0, 8), os: d.os, connected: !!d.connected, self: false, via: d.state === 'via' });
       }
       map.draw(lay.map, people, s.macId);
+      drawWhole(lay, people, s.macId);
       resetBtn.hidden = !lay.map.arranged; // only once someone moved a device on the map
       const skip = lay.map.skip !== false;
       skipSw.set(skip);
@@ -57,12 +79,8 @@ UI.tab({
     }
 
 
-    // ---- the matrix: who shares what, the whole mesh (shared/ui-matrix.js, docs/mesh-graph.md step 6) ----
-    const matrix = MeshMatrix.create({ toggle: (id, feature, dir, on) => api.setConsent(id, feature, dir, on) });
-    // ---- Phones: the mesh manager on phones may reach this Mac (shared/ui-manage.js) ----
-    const phones = MeshPhones.create({ setOn: (on) => api.setManage({ on }), setRevoked: (id, revoked) => api.setManage({ id, revoked }) });
-    // ---- Mesh managers: who manages the mesh, and what each may do (shared/ui-meshmgr.js) ----
-    const mgrs = window.MeshManagers ? MeshManagers.create({ set: (id, m) => api.setManage({ manager: { id, ...m } }) }) : null;
+    // ---- Mesh managers, at the bottom (state.mgr, shared/ui-meshmgr.js); who shares what is on each feature's page ----
+    const mgrs = window.MeshManagers ? MeshManagers.create() : null;
 
     const joinSw = UI.switch((v) => api.setMesh({ autoJoin: v }), { label: I18n.t('Join every device automatically') });
     const joinRow = UI.row(I18n.t('Join every device automatically'), '', [joinSw]);
@@ -79,20 +97,16 @@ UI.tab({
       UI.card(I18n.t('Mesh mode'), [
         UI.row(I18n.t('Use several devices at once'), I18n.t('On. TwinDesk restarts when you turn it on or off'), [turnOff]),
       ]),
-      UI.card(I18n.t('Layout'), [map.el, actions, reachNote, layoutHint, skipRow], { cls: 'keep-on' }),
-      UI.card(I18n.t('Who shares what'), [matrix.el]),
-      UI.card(I18n.t('Phones'), [phones.el]),
-      ...(mgrs ? [UI.card(I18n.t('Mesh managers'), [mgrs.el, UI.note('info', I18n.t('A mesh manager sees every computer of the mesh. A computer made one gets the Mesh manager tab. Each computer still has the last word: Phones above, and Full KVM › Biometric unlock'))])] : []),
+      UI.card(I18n.t('Layout'), [map.el, actions, reachNote, layoutHint, skipRow, wholeBox], { cls: 'keep-on' }),
       UI.card(I18n.t('Joining'), [joinRow]),
       UI.card(I18n.t('Logs'), logRows),
+      ...(mgrs ? [mgrs.el] : []),
     );
 
     return (s) => {
       last = s;
       drawLayout(s);
-      matrix.render(s.matrix);
-      phones.render(s.manage);
-      if (mgrs) mgrs.render(s.manage);
+      if (mgrs) mgrs.render(s.mgr || null);
       const jn = !!(s.mesh && s.mesh.autoJoin === true);
       joinSw.set(jn);
       shareLogSw.set(!s.mesh || s.mesh.shareLogs !== false);

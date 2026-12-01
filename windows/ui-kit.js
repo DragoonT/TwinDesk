@@ -14,6 +14,7 @@ const ICONS = {
   cursor: 'M5 3l10 6-4.5 1.2L8.5 15z',
   keyboard: 'M2.5 6h15v8h-15z M5.5 9h1 M8.5 9h1 M11.5 9h1 M14.5 9h0 M6.5 11.5h7',
   clipboard: 'M6 4h8v13H6z M8 3h4v2.5H8z M8 9h4 M8 12h4',
+  activity: 'M3.5 5h13 M3.5 10h13 M3.5 15h8', // a short list: Activity
   files: 'M3 5h5l1.5 2H17v9H3z',
   terminal: 'M3 4h14v12H3z M6 8l2.5 2L6 12 M10 12h4',
   audio: 'M4 8h3l4-3v10l-4-3H4z M14 7.5c1 .8 1 4.2 0 5 M16 5.5c2.2 1.8 2.2 7.2 0 9',
@@ -442,7 +443,7 @@ const UI = {
   // arrowhead, the other device; this PC's side tinted. The switch sits in the first row, whose
   // label is a sentence with real names ({name} = the other computer, filled in by app.js).
   // Returns { el, update(s) }; each card has .main (that first row, when there is a switch).
-  dirCards(m2p, p2m) {
+  dirCards(m2p, p2m, { route = false } = {}) {
     const node = (me) => {
       const ico = UI.el('span', { class: 'os-ico ' + (me ? 'pc' : 'mac') });
       if (!me) ico.dataset.os = 'peer';
@@ -461,7 +462,9 @@ const UI = {
         main = UI.row(label, def.hint || '', [sw.el]);
         main.classList.add('dir-main');
       }
-      const card = UI.el('div', { class: 'dir-card' + (def.soon ? ' soon-card' : '') }, [head].concat(main ? [main] : [], def.rows || []));
+      // One card of two sections (main row, then Options); the Overview keeps its route heads.
+      const card = route ? UI.el('div', { class: 'dir-card' + (def.soon ? ' soon-card' : '') }, [head].concat(main ? [main] : [], def.rows || []))
+        : UI.dirSection([main, ...(def.rows || [])], { options: def.options });
       card.main = main;
       card.update = (s) => {
         if (!sw) return;
@@ -472,7 +475,7 @@ const UI = {
       return card;
     };
     const a = make('m2p', m2p), b = make('p2m', p2m);
-    return { el: UI.el('div', { class: 'dir-pair' }, [a, b]), a, b, update: (s) => { a.update(s); b.update(s); } };
+    return { el: route ? UI.el('div', { class: 'dir-pair' }, [a, b]) : UI.dirOne(a, b), a, b, update: (s) => { a.update(s); b.update(s); } };
   },
 
   // "Control+Alt+C" → "Ctrl+Alt+C" (Electron accelerator → how Windows writes it).
@@ -497,9 +500,14 @@ const UI = {
     const KEY = /(?:^|\+)(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|20)|Escape|Space|Tab|Backspace|Delete|Enter|Up|Down|Left|Right)$/;
     const rec = UI.keyRecorder((v) => UI.api.setKeys({ emergencyKeys: v }), { bare: true, allowEscape: true, meta: 'Command', valid: (v) => KEY.test(v) });
     const card = UI.card(t('Emergency return'), [UI.row(t('Return shortcut'), t('Stops input sharing and returns the pointer if the input helper responds. Set separately on each computer.'), [rec.el])]);
+    // #373: a game, a video or a presentation fullscreen here keeps the pointer (the hotkey still switches).
+    const stay = UI.switch((v) => UI.api.setKvm({ stayFullscreen: v }), { label: t('Stay while an app is fullscreen') });
+    const stayRow = UI.row(t('Stay while an app is fullscreen'), t('The pointer doesn’t leave at an edge while a game, video or presentation fills the screen. The hotkey still switches.'), [stay.el]);
     return {
-      modRow, card,
+      modRow, stayRow, card,
       update(s) {
+        stay.set(!!(s.kvm && s.kvm.stayFullscreen));
+        stayRow.hidden = false;
         mod.set((s.kvm && s.kvm.crossingModifier) || '');
         rec.set((s.keys && s.keys.emergencyKeys) || 'Control+Alt+Command+Escape');
       },

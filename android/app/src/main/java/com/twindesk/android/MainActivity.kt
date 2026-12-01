@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
         Core.get(this).foreground() // a look at the session; one put off by Reconnect in the background
         Core.get(this).adb.check() // back from Settings: is wireless debugging on now?
         Core.get(this).hub.let { if (it.callsOn || it.messagesOn || it.mediaOn || it.filesOn) it.permsChanged() }
+        Core.get(this).taskAlerts.linkChanged()
         Core.get(this).share.let { if (it.on && it.serving != it.allowed) it.core.bg.execute { it.sync() } } // All files access just allowed (or taken away)
         Core.get(this).unlock.opened() // opened from "is locked": the Unlock asks at once
     }
@@ -160,6 +161,7 @@ private enum class Tab(val title: String, val icon: ImageVector, val colors: Lis
     Files("Files", Ico.files, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
     Rezume("ReZume", Ico.rezume, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
     Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"), // one conversation with every device (Drop.kt)
+    Activity("Activity", Ico.activity, grad(0xFFBF5AF2, 0xFF5E5CE6), "Share"), // clipboard, notifications, files, newest first (ActivityPage.kt); a module
     Sound("Sound", Ico.audio, grad(0xFFFF6482, 0xFFFF2D55), "More"),
     Media("Media", Ico.media, grad(0xFFFF6482, 0xFFBF5AF2), "More"),
     Camera("Camera", Ico.camera, grad(0xFFBF5AF2, 0xFF8944AB), "More"),
@@ -183,6 +185,7 @@ private fun peerShown(core: Core, t: Tab): Boolean {
         Tab.Photos -> p.can("photos") || "photos" in mine
         Tab.FileAccess -> p.can("fs") || "fs" in mine
         Tab.Sound -> p.can("sound")
+        Tab.Activity -> p.can("clip") || p.can("notifs") || p.can("files")
         Tab.Remote -> p.can("trackpad") // a TwinDesk TV: its trackpad (PeerUi TvPad)
         else -> false // Calls, Mouse, Keyboard, Remote, ReZume, Media, Camera: a computer's
     }
@@ -558,6 +561,7 @@ private fun Page(core: Core, v: Int, resumed: Int, tab: Tab, modifier: Modifier)
                 Tab.Files -> FilesPage(core, v)
                 Tab.Rezume -> RezumePage(core, v)
                 Tab.Drop -> Unit // above
+                Tab.Activity -> ActivityPage(core, v)
                 Tab.Sound -> SoundPage(core, v)
                 Tab.Media -> MediaPage(core, v)
                 Tab.Camera -> CameraPage(core, v)
@@ -671,7 +675,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean) {
     // Biometric unlock (Unlock.kt): the computer is locked, or asks; the fingerprint prompt opens here.
     if (!connection && host != null) UnlockCard(core, host.name)
 
-    // Every computer of its mesh (MeshMgr.kt): wake, lock, restart… any of them, pairings, the layout.
+    // Every computer of its mesh (MeshMgr.kt), read only: connected or not, a laptop's battery.
     if (!connection && host != null) MeshCard(core, v)
 
     // Shortcuts (Tiles.kt): its screen, voice typing, the touchpad, files… as tiles, edited here.
@@ -838,7 +842,15 @@ private fun UnlockCard(core: Core, name: String) {
     val p = u.pending
     LaunchedEffect(p) { if (p != null && act != null) u.prompt(act) }
     val s = u.state
-    if (!u.on || s == null) return
+    if (!u.on) return
+    // Turned on here, connected, and the computer says nothing of it: it isn't TwinDesk Pro.
+    if (s == null) {
+        if (!u.connected) return
+        MacCard(tr("Biometric unlock")) {
+            MacRow(name, tr("Unlock needs TwinDesk Pro on the computer (free)"), true)
+        }
+        return
+    }
     val line = u.note
     if (!s.set && line.isEmpty()) return
     MacCard(tr("Biometric unlock")) {
@@ -1610,6 +1622,16 @@ private fun NotificationsPage(core: Core, v: Int) {
     val paired = core.adb.paired
     val inOn = core.sync.get("notifs", "in")
     val shown = core.notifs.shown
+    val taskRoute = core.link.currentTrustedRoute()
+    val taskOn = core.taskAlerts.enabled
+    val taskCanNotify = core.taskAlerts.canNotify
+    val taskHint = if (taskCanNotify)
+        tr("Receive completion alerts for tasks you start on {name}.", "name" to name)
+    else tr("Allow notifications in Android settings to receive task alerts.")
+    val askTaskNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        core.taskAlerts.linkChanged()
+        core.changed()
+    }
     if (!supported) Note(
         tr("This version of TwinDesk can’t read notifications, as Play Protect restricts downloaded apps. ") +
             tr("Once wireless debugging is set up, install the full version from the Phone page on {name}. Your settings and pairings are kept.", "name" to name),
@@ -1626,6 +1648,28 @@ private fun NotificationsPage(core: Core, v: Int) {
     MacCard {
         DirHead(name, false, me, true)
         SwitchRow(tr("Show {name}’s notifications here", "name" to name), tr("{count} shown", "count" to shown), inOn, first = true) { core.sync.set("notifs", "in", it) }
+        if (isComputer(core.host?.os)) {
+            SwitchRow(tr("Task alerts"), taskHint, taskOn) { on ->
+                core.taskAlerts.setEnabled(taskRoute, on)
+                if (on && !core.taskAlerts.canNotify) {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        askTaskNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        val intent = if (Notify.nm(ctx).areNotificationsEnabled()) {
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, Notify.CH_TASK)
+                        } else {
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        }
+                        runCatching { ctx.startActivity(intent) }
+                    }
+                }
+            }
+        }
     }
     // Each app on its own (#102): every app on the phone, as a block list or an allow list (AppCards.kt).
     if (core.notifs.supported) NotifAppsCard(core, name)
@@ -1810,7 +1854,11 @@ private fun ModulesCard(core: Core) {
         if (open) for (t in Tab.entries) {
             val id = t.name.lowercase()
             if (id in Modules.FIXED) continue
-            SwitchRow(tr(t.title), "", id !in off) { Modules.set(core.store, id, it); off = Modules.off(core.store) }
+            SwitchRow(tr(t.title), "", id !in off) {
+                Modules.set(core.store, id, it)
+                if (id == "notifications") core.taskAlerts.modulesChanged()
+                off = Modules.off(core.store)
+            }
         }
     }
 }
@@ -1885,7 +1933,7 @@ private fun GeneralPage(core: Core, v: Int) {
     ) { core.changed() }
     val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-    ) { core.changed() }
+    ) { core.taskAlerts.linkChanged(); core.changed() }
     // Every permission and feature in one place: each is asked for only when switched on elsewhere,
     // or here.
     MacCard(tr("Permissions")) {

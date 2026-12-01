@@ -91,12 +91,13 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val rezume = Rezume(this) // ReZume: go on with what's in use on the other device (off until turned on)
     val drop = Drop(this) // Drop: one conversation with every device (shared/drop.js)
     val unlock = Unlock(this) // Biometric unlock: this phone's fingerprint unlocks a Full KVM computer (off until turned on)
-    val mesh = MeshMgr(this) // the whole mesh's computers on Overview (shared/mesh-manage.js): asks only while shown
+    val mesh = MeshMgr(this) // the whole mesh's computers on Overview (shared/mesh-view.js, read only): asks only while shown
     val dev = DevCtl(this) // this phone's controls on the computer's Overview, the computer's on the Computer page
     val appList = AppList(this) // the phone's apps, for the pages that pick some (Notifications, Banking apps)
     val bank = BankGuard(this) // a banking app opened: debugging off, and TwinDesk exits (General › Banking apps)
     val pcMedia = PcMedia(this) // what plays on the computer: the Media page and a media notification here
     val debugLog = DebugLog(this) // this app's own log, kept in files, for the computers' Debug (shared/phone-debug.js)
+    val taskAlerts = TaskAlerts(this) // terminal task alerts from the computer (TaskAlerts.kt, docs/local-api.md)
     // Connect with Android: another phone, on a session of its own beside the computer's (Peer.kt).
     // Not a Feature: the computer's messages never reach it, nor its the computer.
     val peer = Peer(this)
@@ -470,6 +471,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     fun forget(id: String) {
         clip.forgetQueue(id)
         if (returnHost()?.id == id) stopReturn()
+        taskAlerts.forget(id)
         if (link.host?.id == id) link.disconnect()
         store.forgetHost(id)
         changed()
@@ -501,6 +503,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         screen.doctorLinkChanged()
         runCatching { share.linkChanged() } // the session moved (Bluetooth <-> Wi-Fi): shared folders follow
         runCatching { remote.linkChanged() } // … and the Remote page's pace
+        runCatching { taskAlerts.linkChanged() }
         changed()
     }
 
@@ -526,6 +529,11 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) {
         val t = m.optString("t")
+        if (t == Proto.T.TASK_ALERT) {
+            val alert = TaskAlertGate.parse(m.opt("id"), m.opt("title"), m.opt("ok"))
+            main.post { taskAlerts.receive(alert, route) }
+            return
+        }
         main.post {
             if (t == "rtc.offer") {
                 screen.onOffer(m, route)
