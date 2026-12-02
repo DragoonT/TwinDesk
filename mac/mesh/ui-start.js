@@ -29,7 +29,9 @@
     }
     if (def.bottom && !nav.querySelector('.sep')) nav.append(el('li', { class: 'sep', attrs: { role: 'presentation' } })); // one line above General and About
     // Groups (System Settings style): a small gap before each, no heading, icons in one column.
-    if (def.group !== lastGroup && !def.bottom && nav.children.length) nav.append(gap = el('li', { class: 'gap', attrs: { role: 'presentation' } }));
+    // Custom order (Arrange): its own spaces and separators; else a space between the default groups.
+    const split = custom ? UI.arrangeGapBefore(UI.baseOf(def)) : def.group !== lastGroup;
+    if (split && !def.bottom && nav.children.length) nav.append(gap = el('li', { class: split === 'rule' ? 'gap rule' : 'gap', attrs: { role: 'presentation' } })); // a space; a line only where Arrange put one
     lastGroup = def.group;
     const stateEl = el('span', { class: 'state' });
     const tile = el('span', { class: 'tile' }, [UI.icon(def.icon || def.id)]);
@@ -142,6 +144,7 @@
       try {
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
+      if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
       v.art.set(off);
       v.body.hidden = !v.art.el.hidden;
     }
@@ -180,6 +183,15 @@
     }
     // A group with every tab hidden takes its gap with it.
     for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+    // A TV or a web device picked: the pages it can't use, below a line, for another computer (shared/ui-mesh-rest.js).
+    if (UI.meshRest) UI.meshRest(nav, views, s, (id, pcId, selected) => {
+      UI.webDev = null;
+      if (goAfter) clearTimeout(goAfter.timer);
+      const go = () => { if (goAfter) clearTimeout(goAfter.timer); goAfter = null; show(id, true); };
+      if (selected && !UI.isTv(UI.state || s)) return go();
+      goAfter = { id: pcId, go, timer: setTimeout(go, 1500) }; // the state push with the new selection runs it
+      Promise.resolve(api.selectPeer(pcId)).catch(() => go());
+    });
     const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
     if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
     for (const v of views.values()) {
@@ -202,7 +214,7 @@
   }
 
   // A tile was clicked: a connected device becomes the selected one (hub.select) and its sections
-  // open (the open one when it exists for it, else its first); a phone nearby connects.
+  // open (a computer's Overview; a phone: the open one when it exists for it, else its first); a phone nearby connects.
   let goAfter = null; // { id, kind, timer }: open the sections once the new selection reached this window
 
   function pick(t) {
@@ -215,7 +227,7 @@
     const go = () => {
       if (goAfter) clearTimeout(goAfter.timer);
       goAfter = null;
-      show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
+      show(t.kind === 'computer' && availableFor(t.kind).includes('overview') ? 'overview' : M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true); // a computer opens on its Overview
     };
     if (t.selected) return go();
     if (goAfter) clearTimeout(goAfter.timer);

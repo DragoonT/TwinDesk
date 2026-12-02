@@ -14,6 +14,7 @@ try {
 } catch {}
 const Mods = require('../shared/modules.js'); // General › Modules: the ones off at start aren't loaded
 const FolderMenu = require('../shared/foldermenu.js'); // the file manager's Share this folder
+let ownSound = null; // This device's extra speakers (shared/own-sound.js)
 let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
@@ -158,7 +159,7 @@ let sound = null;
 let mic = null; // Audio › Microphone (shared/mic.js), loaded only while one of its switches is on
 let fileDrop = null;
 let localApi = null; // General › Local API (shared/localapi.js), made with fileDrop
-let fileShelf = null; // File Shelf: the last files received (shared/file-shelf.js), made when first opened
+let fileShelf = null; // File Shelf: its windows (shared/file-shelf.js FileShelves), made when first opened
 let taskAlerts = null; // Local API › task alerts (shared/task-alerts.js); its server attaches when it is up
 let fileRecv = null;
 let fileClip = null;
@@ -350,6 +351,10 @@ function start() {
   }
   screen.fileDrop = fileDrop;
   sound = new Sound({ link, settings, save: saveSettings, onChange: pushState }); // save: the mixer's routes (shared/sound-route.js)
+  // This computer's sound on more of its own speakers (Audio › This device › Choose devices), from loopback.js's
+  // source, which TwinDesk's own streams never reach: nothing played here is heard again.
+  ownSound = new (require('../shared/own-sound.js').OwnSound)({ settings: () => settings, save: saveSettings, onChange: pushState, capture: { source: require('./loopback').LABEL, acquire: () => require('./loopback').acquire().then(() => true, () => false), release: () => require('./loopback').release() }, dir: __dirname, unsupported: 'PulseAudio or PipeWire couldn’t give TwinDesk this computer’s sound without its own, so nothing plays on more speakers' });
+  ownSound.apply();
   loadMic();
   smb = new Smb({ link, settings, save: saveSettings, onChange: pushState });
   loadTerminal(); // only while it's on
@@ -489,6 +494,7 @@ function start() {
     kvm: () => kvm, devctl: () => devctl, loadVcam });
   const ipc = setupIpc({
     padShare: () => padShare, // Controller sharing
+    ownSound: () => ownSound, // This device's extra speakers
     showFileShelf, // File Shelf (shared/file-shelf.js)
     batteryAlerts,
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
@@ -938,6 +944,12 @@ function loadHub() {
       .then((r) => (r.canceled ? [] : r.filePaths)),
     tether: { adb: phone && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../shared/phonenet.js').systemProxy({ run: require('../shared/phonenet.js').runSync }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
+    // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
+    backup: {
+      file: path.join(app.getPath('userData'), 'photo-backup.json'), pictures: app.getPath('pictures'), receiver: () => fileRecv,
+      trash: (p) => require('electron').shell.trashItem(p), reveal: (d) => require('electron').shell.openPath(d),
+      chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
+    },
     share: { // shared folders with the phone (shared/foldershare.js)
       mounter: require('./phonedrive').mounter, adb: phone && phone.bridge.adb, serialOf: (id) => wired && wired.serialOf(id),
       chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
@@ -1301,10 +1313,21 @@ function openMacApp(id) {
 
 let pushQueued = false;
 // File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
-function showFileShelf() {
+// view 'recent' (the tray, Files › Recent) or 'shelf'; at: under the pointer (a shaken file drag).
+function showFileShelf(o = {}) {
   if (!fileRecv || modulesAtStart.includes('files')) return;
-  fileShelf ||= new (require('../shared/file-shelf.js').FileShelf)({ recent: () => (fileRecv && fileRecv.recent) || [], t });
-  fileShelf.show();
+  fileShelf ||= new (require('../shared/file-shelf.js').FileShelves)({ recent: () => (fileRecv && fileRecv.recent) || [], t,
+    devices: () => { const v = link.snapshot().session; return v ? [{ id: 'peer', name: v.name || '', os: v.os || '' }] : []; },
+    send: (paths) => fileDrop.send(paths), });
+  fileShelf.show({ view: o.view || 'recent', at: o.at });
+}
+// File Sharing › File Shelf › Shake to open (shared/shelf-watch.js): made only once it has been on.
+let shelfWatcher = null;
+function applyShelfWatch() {
+  if (!helper || (!shelfWatcher && settings.files.shelf !== true)) return;
+  shelfWatcher ||= require('../shared/shelf-watch.js').shelfWatch({ helper: () => helper,
+    on: () => settings.files.shelf === true && !modulesAtStart.includes('files'), open: (at) => showFileShelf({ view: 'shelf', at }) });
+  shelfWatcher.apply();
 }
 
 function pushState() {
@@ -1313,6 +1336,7 @@ function pushState() {
   setImmediate(() => {
     pushQueued = false;
     if (fileShelf) fileShelf.refresh(); // nothing while its window is closed
+    applyShelfWatch(); // nothing while File Shelf's Shake to open is off
     const s = buildState();
     s.inviting = phoneInviteView(s);
     if (pcScreen) pcScreen.sendState(); // the viewer learns what we share
@@ -1452,7 +1476,7 @@ function buildState() {
     localApi: localApi ? localApi.view() : null,
     firewall: fw,
     session: { ...session, input: helper.backend || '', access: session.type === 'wayland' ? system.inputAccess() : null, inputNote, helperError: helper.error || '' },
-    audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null },
+    audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null, own: ownSound ? ownSound.view() : null },
     pcScreen: pcScreen.view(),
     files: { ...settings.files, ...fileDrop.view(), recent: fileRecv ? fileRecv.recent : [], received: receivedDir(settings, app.getPath('downloads')), smb: smb.view(), incoming: fileRecv.view(), drag: kvm.dragRecv.view(), macDrags: kvm.peerDrags, clip: fileClip.view(), session: session.type },
     terminal: { ...settings.terminal, ...(terminal ? terminal.view() : { status: 'off', message: '', command: 'ssh twindesk' }), installedKey: undefined, installedKeys: undefined, server: sshd.view() },

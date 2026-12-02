@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('macshare', {
   openMonitor: call('openMonitor'),
   remoteScreen: call('remoteScreen'),
   setKvm: call('setKvm'),
+  setPortals: call('setPortals'),
   setLayout: call('setLayout'),
   moveKvm: call('moveKvm'),
   identifyDisplays: call('identifyDisplays'),
@@ -66,8 +67,8 @@ contextBridge.exposeInMainWorld('macshare', {
   setModules: call('setModules'), // General › Modules
   drop: call('drop'), // Drop (shared/drop-host.js)
   unlocker: call('unlocker'), // Unlock other computers (shared/unlock-client.js)
-  soundRoute: call('soundRoute'), soundVolume: call('soundVolume'), // Audio › the mixer
-  deckSave: call('deckSave'), deckTry: call('deckTry'), deckApps: call('deckApps'), deckState: call('deckState'), deckObs: call('deckObs'), deckSetObs: call('deckSetObs'), deckRun: call('deckRun'), deckPick: call('deckPick'), // the Deck page
+  soundRoute: call('soundRoute'), soundSpeakers: call('soundSpeakers'), soundOwn: call('soundOwn'), soundVolume: call('soundVolume'), // Audio › the mixer
+  deckSave: call('deckSave'), deckTry: call('deckTry'), deckApps: call('deckApps'), deckState: call('deckState'), deckGitHub: call('deckGitHub'), deckObs: call('deckObs'), deckSetObs: call('deckSetObs'), deckRun: call('deckRun'), deckPick: call('deckPick'), // the Deck page
   relaunch: call('relaunch'),
   setEncoder: call('setEncoder'),
   setAudio: call('setAudio'),

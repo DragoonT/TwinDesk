@@ -320,7 +320,7 @@
       DECK_SAVE: 'deck.save', // device->computer {layout}: edited there
       DECK_APPS: 'deck.apps', // device->computer {} / computer->device {apps: [{id, name, icon}]}
       DECK_CLIP: 'deck.clip', // computer->device {text}: Clipboard › Send
-      DECK_SET: 'deck.set', // device->computer {id, value 0-1}: a slider tile, while it's dragged
+      DECK_SET: 'deck.set', // device->computer {id, value 0-1}: a slider tile, while it's dragged; a mixer widget {id, app, value | mute}
       DECK_STATE: 'deck.state', // device->computer {} / computer->device {state: {volume, muted, micVolume, micMuted, outputs, inputs, bt, displays, dark, dnd}}
       DECK_WINS: 'deck.wins', // device->computer {} / computer->device {apps: [{key, name, icon, windows: [{wid, title, display}]}], displays, front}
       DECK_PLACE: 'deck.place', // device->computer {wid, display, zone?: {x, y, w, h} of 12, restore?: a minimized one brought back, op?: close|min|max|full: its own buttons} -> deck.done {id: 'place'}
@@ -386,6 +386,12 @@
       MEDIA_VIEW: 'media.view', // computer->phone {id} | phone->computer {id, data}: a big preview
       MEDIA_SAVE: 'media.save', // computer->phone {ids}: send these files here (they come as file.offer, drop 'send')
       MEDIA_DELETE: 'media.delete', // computer->phone {ids}: remove them (phones that say media.remove) | phone->computer {ids: gone, failed, confirm: waiting for Delete tapped on the phone}
+      // Photo backup (shared/photo-backup.js; phones that say hub.state media.backup). `key` is the item's
+      // own id that stays the same across sessions (Android: as id; iPhone: its library's identifier).
+      MEDIA_INDEX: 'media.index', // computer->phone {album, before?, n, videos} | phone->computer {album, before, items: [{key, id, name, at, size, video}], more, next}
+      MEDIA_HAS: 'media.has', // computer->phone {keys} | phone->computer {keys: the ones still in the library}
+      MEDIA_BACKUP: 'media.backup', // computer->phone {id, batch}: that one file as file.offer drop 'backup' of this batch | phone->computer {batch, ok: false} when it can't be read
+      MEDIA_CHANGED: 'media.changed', // phone->computer {}: the library changed (only while hub.policy says backup)
       // Files: the phone's storage, through TwinDesk on it with All files access (no ADB). Paths are
       // relative to the phone's shared storage ('' its top, 'DCIM/Camera'), never '..'.
       FS_LIST: 'fs.list', // computer->phone {path, hidden?} | phone->computer {path, items: [{name, dir, size, at, n? (a folder's items)}], free, total, error?}

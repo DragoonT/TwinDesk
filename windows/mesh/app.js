@@ -28,7 +28,9 @@
       continue;
     }
     const group = custom ? 0 : GROUP[UI.baseOf(def)];
-    if (!def.bottom && lastGroup !== undefined && group !== lastGroup) nav.append(gap = el('li', { class: 'gap', attrs: { role: 'presentation' } }));
+    // Custom order (Arrange): its own spaces and separators; else a space between the default groups.
+    const split = custom ? UI.arrangeGapBefore(UI.baseOf(def)) : lastGroup !== undefined && group !== lastGroup;
+    if (!def.bottom && split && nav.children.length) nav.append(gap = el('li', { class: split === 'rule' ? 'gap rule' : 'gap', attrs: { role: 'presentation' } })); // a space; a line only where Arrange put one
     lastGroup = group;
     if (def.bottom && !nav.querySelector('.sep')) nav.append(el('li', { class: 'sep', attrs: { role: 'presentation' } })); // one line above General and About
     const stateEl = el('span', { class: 'state' });
@@ -142,6 +144,7 @@
       try {
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
+      if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
       v.art.set(!limited && off);
       v.body.hidden = !v.art.el.hidden;
     }
@@ -186,6 +189,15 @@
     }
     // A group with every tab hidden takes its gap with it.
     for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+    // A TV or a web device picked: the pages it can't use, below a line, for another computer (shared/ui-mesh-rest.js).
+    if (UI.meshRest) UI.meshRest(nav, views, s, (id, pcId, selected) => {
+      UI.webDev = null;
+      if (goAfter) clearTimeout(goAfter.timer);
+      const go = () => { if (goAfter) clearTimeout(goAfter.timer); goAfter = null; show(id, true); };
+      if (selected && !UI.isTv(UI.state || s)) return go();
+      goAfter = { id: pcId, go, timer: setTimeout(go, 1500) }; // the state push with the new selection runs it
+      Promise.resolve(api.selectPeer(pcId)).catch(() => go());
+    });
     for (const v of views.values()) {
       let b = v.def.badge ? v.def.badge(s) : v.def.phase ? 'P' + v.def.phase : '';
       if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
@@ -206,7 +218,7 @@
   }
 
   // A tile was clicked: a connected device becomes the selected one (hub.select) and its sections
-  // open (the open one when it exists for it, else its first); a phone nearby connects.
+  // open (a computer's Overview; a phone: the open one when it exists for it, else its first); a phone nearby connects.
   let goAfter = null; // { id, kind, timer }: open the sections once the new selection reached this window
 
   function pick(t) {
@@ -219,7 +231,7 @@
     const go = () => {
       if (goAfter) clearTimeout(goAfter.timer);
       goAfter = null;
-      show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
+      show(t.kind === 'computer' && availableFor(t.kind).includes('overview') ? 'overview' : M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true); // a computer opens on its Overview
     };
     if (t.selected) return go();
     if (goAfter) clearTimeout(goAfter.timer);
@@ -404,7 +416,7 @@
     // Sentences and route heads with the real name ({name}, {the}, {them}).
     const sp = UI.sidePeer ? UI.sidePeer(p) : p;
     for (const e of document.querySelectorAll('[data-peer]')) {
-      if (!e.closest('[data-literal]')) { const named = UI.namedHere && UI.namedHere(e); const filled = t(e.dataset.peer, named ? p : sp); e.textContent = !named && UI.sideText ? UI.sideText(filled, sp) : filled; } // this device, the other device; Connection keeps names
+      if (!e.closest('[data-literal]')) { const named = UI.namedHere && UI.namedHere(e); const filled = t(e.dataset.peer, { me: t('this computer'), ...(named ? p : sp) }); e.textContent = !named && UI.sideText ? UI.sideText(filled, sp) : filled; } // this device, the other device; Connection keeps names
     }
     for (const e of document.querySelectorAll('[data-os="peer"]')) e.className = 'os-ico ' + UI.osClass(p.ico || p.os);
     for (const e of document.querySelectorAll('.route')) e.setAttribute('aria-label', [...e.querySelectorAll('.nm')].map((n) => n.textContent).join(t(' to ')));
