@@ -2798,5 +2798,17 @@
   "Share my controller with": "Meinen Controller teilen mit",
   "Share my controller with other computers": "Meinen Controller mit anderen Computern teilen",
   "{controller} plays on {names}": "{controller} spielt auf {names}",
-  "{controller}: each computer it’s shared with sees it as its own controller": "{controller}: Jeder Computer, mit dem er geteilt wird, sieht ihn als eigenen Controller"
+  "{controller}: each computer it’s shared with sees it as its own controller": "{controller}: Jeder Computer, mit dem er geteilt wird, sieht ihn als eigenen Controller",
+  "Jump to a device": "Zu einem Gerät springen",
+  "Click a device to give it a shortcut of 2 to 4 keys. Press it anywhere, on any device, to move the pointer there.": "Klicke auf ein Gerät, um ihm ein Tastenkürzel aus 2 bis 4 Tasten zu geben. Drückst du es irgendwo auf einem beliebigen Gerät, springt der Zeiger dorthin.",
+  "Shortcut to jump to {device}": "Tastenkürzel, um zu {device} zu springen",
+  "Shortcut to bring everything back to {device}": "Tastenkürzel, um alles zu {device} zurückzuholen",
+  "Another app uses the shortcut for {devices}. Pick other keys.": "Eine andere App nutzt das Tastenkürzel für {devices}. Wähle andere Tasten.",
+  "Choose a page": "Seite wählen",
+  "Choose a space": "Bereich wählen",
+  "When to hold the keys": "Wann die Tasten halten",
+  "Coming back works through any portal on the other computer, each to its own place here.": "Zurück geht es durch jedes Portal auf dem anderen Computer, jeweils an seine eigene Stelle hier.",
+  "Going there": "Auf dem Hinweg",
+  "Coming back": "Auf dem Rückweg",
+  "Both ways": "In beide Richtungen"
 });
