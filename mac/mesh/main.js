@@ -1120,6 +1120,12 @@ app.whenReady().then(() => {
       getEnabled: () => !!(settings.notifs && settings.notifs.batteryAlerts),
       notify: (alert) => showMacNotification(alert, { Notification, t, onClick: () => showWindow() }),
     });
+    // Notifications › Disconnect alerts (shared/disconnect-alerts.js): a phone that drops and stays away.
+    const { createDisconnectWatch, showDisconnectNotification } = require('../../shared/disconnect-alerts.js');
+    svc.disconnectAlerts = createDisconnectWatch({
+      getEnabled: () => !!(settings.notifs && settings.notifs.disconnectAlerts),
+      notify: (alert) => showDisconnectNotification(alert, { Notification, t, onClick: () => showWindow() }),
+    });
   }
   svc.phone = new PhoneSet({
     hub, link: phoneDir, raw: server, discovery, pairing, wired: svc.wired,
@@ -1150,11 +1156,13 @@ app.whenReady().then(() => {
       u.link.on('client', (view) => {
         if (activeBatteryCtx) { svc.batteryAlerts.end(activeBatteryCtx); activeBatteryCtx = null; }
         const ctx = batteryCtx(view);
-        if (ctx) { activeBatteryCtx = ctx; svc.batteryAlerts.begin(ctx); }
+        if (ctx) { activeBatteryCtx = ctx; svc.batteryAlerts.begin(ctx); svc.disconnectAlerts.begin(ctx); }
       });
       u.link.on('closed', (view) => {
+        const gone = activeBatteryCtx || view;
         if (activeBatteryCtx) { svc.batteryAlerts.end(activeBatteryCtx); activeBatteryCtx = null; }
         else if (view && view.deviceId) svc.batteryAlerts.end(view);
+        if (!quitting && gone && gone.deviceId) svc.disconnectAlerts.end(gone);
       });
       u.link.on(`t:${P.T.PHONE_INFO}`, (msg, view) => {
         if (!view || view.authed === false) return;
@@ -1420,6 +1428,12 @@ app.whenReady().then(() => {
       knownIds: () => [id.macId, ...hub.peers().map((p) => p.id)],
     });
     if (localApi) localApi.actions.layout = meshLayoutApi;
+    if (localApi) localApi.actions.control = require('../../shared/mesh-control-api.js').createMeshControlApi({
+      hub, consent: () => consent, features: PAIR_FEATURES, settings: () => settings,
+      syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on),
+      setAudio: (partial) => actions.setAudio(partial), reapplyAudio: () => svc.audio && svc.audio.applySettings(),
+      kvm: () => svc.kvm, selfId: id.macId, knownIds: () => [id.macId, ...hub.peers().map((p) => p.id)],
+    });
     edges = require('../../shared/mesh-edges.js').meshEdges({
       bus: hub.bus, mesh, selfId: id.macId, consent,
       features: ['clipboard', 'notifs', 'audio', 'files', 'cursor', 'terminal', 'apps'].map((key) => ({ key, dirs: { out: !!PAIR_FEATURES[key].out, in: !!PAIR_FEATURES[key].in } })),
@@ -1900,6 +1914,7 @@ app.on('before-quit', () => {
   if (phoneHub && phoneHub.phoneNet) phoneHub.phoneNet.close(); // this computer's proxy as it was (shared/phonenet.js)
   if (web) web.shutdown();
   if (svc && svc.batteryAlerts) svc.batteryAlerts.reset();
+  if (svc && svc.disconnectAlerts) svc.disconnectAlerts.reset();
   if (svc && svc.mic) svc.mic.shutdown();
   fileShelf?.shutdown();
   quitting = true;
