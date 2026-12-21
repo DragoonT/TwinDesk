@@ -42,6 +42,7 @@ const { lanType } = require('../../shared/lantype.js'); // Wi-Fi or Ethernet for
 const FolderMenu = require('../../shared/foldermenu.js'); // the file manager's Share this folder
 const path = require('path');
 const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
+require('../../shared/wallpaper.js').install(); // Home's This computer card: the desktop picture, small
 
 // ../main.js has set the command-line switches (WebRTC, autoplay) and the user data folder before handing over.
 if (!app.requestSingleInstanceLock()) {
@@ -1047,6 +1048,8 @@ app.whenReady().then(() => {
   pairing.isQr = qrKnows;
   pairing.consumeQr = () => { qrPair = null; }; // a QR pairing that went through: the link is single-use
   // Connection › Pair a phone with a QR code (shared/ui-qrpair.js), and wireless debugging's (shared/adbqr.js).
+  // File Sharing › Share by QR code (shared/qrshare-host.js): for a device without TwinDesk on this network.
+  require('../../shared/qrshare-host.js').installQrShare({ win: () => win, saveDir: () => settings.files.folder || app.getPath('downloads'), addresses: () => (state.addresses || []).filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)).slice(0, 4), name: () => id.macName });
   svc.qrPair = () => {
     if (!qrPair || Date.now() > qrPair.until) qrPair = { nonce: require('crypto').randomBytes(8).toString('hex'), until: Date.now() + 10 * 60000 };
     const addrs = (state.addresses || []).filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)).slice(0, 4);
@@ -1818,6 +1821,8 @@ function askSend() {
   win.webContents.send('sendPick', paths);
 }
 app.on('open-url', (e, url) => {
+  const qrItem = FolderMenu.sendFromUrl(url, 'qr-share'); // Finder › Share by QR code (TwinDesk)
+  if (qrItem !== null) { e.preventDefault(); if (qrItem) require('../../shared/qrshare-host.js').queue(qrItem); return; }
   const item = FolderMenu.sendFromUrl(url);
   if (item !== null) {
     e.preventDefault();
