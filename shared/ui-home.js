@@ -84,7 +84,9 @@
       }
     }
     if (which !== 'paired') {
-      const named = new Set(out.map((x) => x.name));
+      // Not twice: a device already among the paired (the sidebar's tiles, the one kept at the top) isn't new.
+      const named = new Set([...out.map((x) => x.name), ...[...document.querySelectorAll('#sidebar .phone-tile .phone-name')].map((n) => n.textContent.trim()),
+        ...(UI.focus && UI.focus.away(s) ? [UI.focus.away(s).name] : [])]);
       for (const d of (s && Array.isArray(s.found) ? s.found : [])) {
         if (!d || !d.name || named.has(d.name)) continue;
         out.push({ name: d.name, sub: tr(OS[d.os] || 'Computer'), ic: 'laptop', label: 'Pair', go: () => (UI.api.pairWith ? UI.api.pairWith(d.id) : UI.api.pair && UI.api.pair(d.id, d.address)) });
@@ -120,6 +122,42 @@
 
   // Home's own cards: id -> { name, group, make() -> { el, paint(s) } }.
   const OWN = {
+    // The device last connected, while it's away (shared/ui-focus.js): when it was last seen, Connect (or
+    // Wake), and what waits for it here. Nothing away: no card.
+    away: { name: 'Last connected', group: 'Connect', make() {
+      const pic = el('span', { class: 'hm-tile hm-away-ic' });
+      const name = el('b', { class: 'hm-me-name' });
+      const when = el('span', { class: 'hm-me-kind' });
+      const acts = el('div', { class: 'hm-away-acts' });
+      const rows = el('div', { class: 'hm-list' });
+      const c = el('section', { class: 'card hm-card hm-away' }, [
+        el('div', { class: 'hm-away-top' }, [pic, el('div', { class: 'hm-me-t' }, [name, when]), acts]), rows]);
+      let key = '';
+      const paint = (s) => {
+        const f = UI.focus && UI.focus.away(s);
+        c.hidden = !f;
+        if (!f) { key = ''; return; }
+        const box = (s.files && Array.isArray(s.files.outbox) ? s.files.outbox : []);
+        const k = JSON.stringify([f.id, f.name, f.kind, f.state, UI.focus.ago(f.at), box.length]);
+        if (k === key) return;
+        key = k;
+        pic.replaceChildren(icon(f.kind === 'computer' ? 'laptop' : f.kind === 'tv' ? 'tv' : f.kind === 'ios' ? 'iphone' : 'android', 22));
+        name.textContent = f.name;
+        when.textContent = f.state === 'nearby' ? tr('Nearby, not connected') : tr('Away, last seen {when}', { when: UI.focus.ago(f.at) });
+        const tile = [...document.querySelectorAll('#phones .phone-tile, #pcs .phone-tile')].find((b) => ((b.querySelector('.phone-name') || {}).textContent || '').trim() === f.name);
+        const btns = [];
+        if (tile) btns.push(UI.button(tr('Connect'), () => tile.click(), 'small primary'));
+        else if (f.kind === 'computer' && UI.api.wakePeer) btns.push(UI.button(tr('Wake'), () => UI.api.wakePeer(), 'small'));
+        btns.push(UI.button(tr('Not now'), () => UI.focus.letGo(), 'small'));
+        acts.replaceChildren(...btns);
+        const list = [];
+        if (box.length) list.push(link('send', box.length === 1 ? tr('1 send waiting') : tr('{n} sends waiting', { n: box.length }), () => UI.go('files')));
+        list.push(link('clipboard', tr('Clipboard history'), () => UI.go('clipboard')));
+        if (UI.tabs.some((d) => d.id === 'activity')) list.push(link('bell', tr('Activity'), () => UI.go('activity')));
+        rows.replaceChildren(...list);
+      };
+      return { el: c, paint };
+    } },
     me: { name: 'This computer', group: 'Connect', wide: true, make() {
       const pic = el('div', { class: 'hm-wall' }, [icon('laptop', 28)]);
       const name = el('b', { class: 'hm-me-name' });
@@ -156,7 +194,9 @@
     } },
     nearby: { name: 'Nearby devices', group: 'Connect', make() {
       const list = deviceList('all', 'Looking for devices…');
-      return { el: card(tr('Nearby devices'), '', [list.el, link('', tr('All devices'), () => UI.go('connection'))]), paint: list.paint };
+      const all = link('', tr('All devices'), () => UI.go('connection'));
+      all.classList.add('hm-anchor'); // at the foot of the card, however few devices
+      return { el: card(tr('Nearby devices'), '', [list.el, all]), paint: list.paint };
     } },
     paired: { name: 'Paired devices', group: 'Connect', make() {
       const list = deviceList('paired', 'No paired devices yet');
@@ -197,7 +237,7 @@
         if (!tiles.length) { box.replaceChildren(waiting(tr('No browsers connected'))); return; }
         box.replaceChildren(...tiles.map((b) => device('globe', b.querySelector('.phone-name').textContent, (b.querySelector('.phone-sub') || {}).textContent || '', UI.button(tr('Open'), () => b.click(), 'small'))));
       };
-      return { el: card(tr('TwinDesk Web devices'), '', [box, link('', tr('Manage TwinDesk Web'), () => UI.go('web'))]), paint };
+      return { el: card(tr('TwinDesk Web devices'), '', [box, Object.assign(link('', tr('Manage TwinDesk Web'), () => UI.go('web')), { className: 'hm-link hm-anchor' })]), paint };
     } },
     explore: { name: 'Explore TwinDesk', group: 'TwinDesk', make() {
       const F = window.TwinFeatures;
@@ -245,8 +285,13 @@
 
   // The layout Home starts with: 12 columns; the same gap everywhere, both sides ending level.
   // Rows of 29 px (two of them and the gap between, 72 px): heights in finer steps.
-  const SIZE = { me: [12, 3], nearby: [6, 6], pair: [6, 6], explore: [7, 6], share: [5, 6], start: [12, 4], paired: [6, 6], found: [6, 6], webdevs: [6, 6] };
-  const SHOWN = ['me', 'nearby', 'pair', 'explore', 'share', 'start'];
+  // Explore turned off (General › Modules): no card for it either.
+  if (window.TdModules && TdModules.pageOff(TdModules.off || [], 'explore')) delete OWN.explore;
+
+  const SIZE = { away: [12, 5], me: [12, 3], nearby: [6, 6], pair: [6, 6], explore: [7, 6], share: [5, 6], start: [12, 4], paired: [12, 5], found: [6, 6], webdevs: [6, 6] };
+  const FRESH = { explore: [12, 6], share: [12, 5] }; // nothing paired yet: Explore and Share each across the row
+  const SHOWN = ['away', 'me', 'nearby', 'paired', 'pair', 'explore', 'share', 'start'];
+  if (!OWN.explore) SIZE.share = [12, 6]; // the row Explore shared, to itself
 
   UI.tab({
     id: 'home',
@@ -260,6 +305,12 @@
     hidden: (s) => UI.anyConnected(s) || !!UI.preview, // a device's own Home then (and in Explore's preview, the kind's)
     build(body, page) {
       let deck = null;
+      let wasFresh = null;
+      let ownIds = [];
+      const defaults = (fresh) => ownIds.map((id) => {
+        const [w, h] = (fresh ? FRESH : {})[id] || SIZE[id] || [6, 4];
+        return { id, w, h, hidden: !SHOWN.includes(id) || (fresh && id === 'paired') };
+      });
       // Made the first time Home shows (the pages' switches and settings are read then).
       const make = () => {
         addSwitches();
@@ -268,13 +319,26 @@
           const [w, h] = SIZE[id] || [6, 4];
           return { id, title: tr(c.name), el: m.el, paint: m.paint, w, h, hidden: !SHOWN.includes(id), group: tr(c.group) };
         });
-        deck = UI.cardDeck({ page, body, key: 'td.home.grid4', own, row: 29, maxH: 14, sources: () => SOURCES.filter(([p]) => UI.tabs.some((d) => d.id === p)), label: 'Customize Home' });
+        ownIds = own.map((c) => c.id);
+        deck = UI.cardDeck({ page, body, key: 'td.home.grid6', own, row: 29, maxH: 14, sources: () => SOURCES.filter(([p]) => UI.tabs.some((d) => d.id === p)), label: 'Customize Home' });
         deck.fill();
       };
       return (s) => {
         if (!opened) { opened = true; if (get(START) === 'connection') { UI.go('connection'); return; } }
         if (!deck) make();
+        // Away (shared/ui-focus.js): the title is that device's; else the welcome.
+        const away = UI.focus && UI.focus.away(s);
+        const h = page.querySelector('.page-head h1 span');
+        const p = page.querySelector('.page-head p');
+        if (h && p) {
+          if (away) { h.setAttribute('data-literal', ''); h.textContent = away.name; p.textContent = away.state === 'nearby' ? tr('Nearby. Connect it, or pick another device.') : tr('Away. It reconnects when it’s back, or pick another device.'); }
+          else if (h.hasAttribute('data-literal')) { h.removeAttribute('data-literal'); h.textContent = tr('Connect a device to get started'); p.textContent = tr('Pick a device nearby, or pair a new one.'); }
+        }
         deck.render(s);
+        // The default layout follows what's paired: nothing yet (a new start), no Paired devices and Explore
+        // across the row; with some, Paired devices. Only the default: an arranged Home stays as arranged.
+        const fresh = !devices(s, 'paired').length;
+        if (fresh !== wasFresh) { wasFresh = fresh; deck.useDefault(defaults(fresh)); }
       };
     },
   });
