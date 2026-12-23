@@ -41,8 +41,8 @@ const SCHEMA = {
     resistancePx: (v) => Math.round(clamp(0, 400, 120)(v)), crossingModifier: Crossing.modifier, stayFullscreen: bool, speed: clamp(0.25, 4, 1), scrollSpeed: clamp(0.25, 4, 1), reverseScroll: bool, hotkeySwitch: bool, linked: bool, gestures: bool, ble: bool, syncPads: bool, shakeHome: bool, portalsOn: bool, portalKeys: oneOf(['there', 'back', 'both'], 'there'),
     jumps: require('../../shared/jumpkeys.js').clean, // jump shortcuts (Mouse › Screen, Keyboard)
   },
-  keys: { swapCtrlCmd: bool, hotkey: oneOf(P.HOTKEYS, 'AltRight'), lockKeys: (v) => CL.validKeys(v, CL.DEFAULT_KEYS.mac), emergencyKeys: Crossing.emergency, modMap: require('../../shared/modmap.js').clean },
-  app: { openAtLogin: bool, keepAwake: bool, keepAwakeAlways: bool, hud: bool, inputProtocol: oneOf(['udp', 'tcp'], 'udp'), keepPinging: bool, localApi: bool, lockTogether: bool }, // localApi: General › Local API (Debug's MCP server too)
+  keys: { swapCtrlCmd: bool, hotkey: oneOf(P.HOTKEYS, 'AltRight'), lockKeys: (v) => CL.validKeys(v, CL.DEFAULT_KEYS.mac), emergencyKeys: Crossing.emergency, modMap: (v) => require('../../shared/modmap.js').clean(v, true), presets: require('../../shared/key-presets.js').clean },
+  app: { openAtLogin: bool, keepAwake: bool, keepAwakeAlways: bool, hud: bool, inputProtocol: oneOf(['udp', 'tcp'], 'udp'), keepPinging: bool, localApi: bool, lockTogether: bool, hideFromShares: bool }, // localApi: General › Local API (Debug's MCP server too)
   mesh: { autoJoin: bool, shareLogs: bool, collectLogs: bool },
   updates: { auto: bool, skipped: (v) => (typeof v === 'string' ? v.slice(0, 40) : ''), install: bool },
   audio: { send: bool, receive: bool, muteLocal: bool, volume: clamp(0, 1, 1), phoneMedia: bool, micSend: bool, micReceive: bool, micDevice: devId, micOut: devId, micFollow: bool, micFollowMs: clamp(0, 10000, 2000), routes: (v) => require('../../shared/sound-route.js').normRoutes(v), sync: bool }, // mic*: shared/mic.js; routes, sync: the mixer (shared/sound-route.js)
@@ -63,6 +63,7 @@ const SCHEMA = {
 };
 
 function setupIpc(ctx) {
+  require('../../shared/preset-input.js').registerRecorder(ipcMain, ctx.kvm);
   const { settings, pushState } = ctx;
   const t = ctx.t || ((text) => text);
 
@@ -225,7 +226,7 @@ function setupIpc(ctx) {
     },
     // Right-click on a phone app: open it, or keep it in the Dock (phoneview.js).
     phoneAppMenu(arg) {
-      if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;
+      if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}(@\d{1,5})?$/.test(arg.id)) return;
       const name = String(arg.name || arg.id).slice(0, 100);
       Menu.buildFromTemplate([
         { label: t('Open in a Window'), click: () => ctx.phoneViews.openApp(arg.id, name) },
@@ -530,6 +531,7 @@ function setupIpc(ctx) {
     pauseSend(batch) { if (typeof batch === 'string') ctx.fileSend.pause(batch); },
     resumeSend(id) { if (typeof id === 'string') ctx.fileSend.resume(id); },
     forgetSend(id) { if (typeof id === 'string') ctx.fileSend.forget(id); },
+    transfer(m) { if (m && typeof m.op === 'string') ctx.fileQueue.act(m.op, m.id); }, // File Sharing › Transfers
     async chooseSendFiles(to) {
       const r = await dialog.showOpenDialog({ properties: ['openFile', 'openDirectory', 'multiSelections'], buttonLabel: t('Send') });
       if (!r.canceled) actions.sendFiles(r.filePaths, to);
@@ -539,6 +541,7 @@ function setupIpc(ctx) {
       Object.assign(settings.notifs, require('../../shared/notifrules.js').clean(partial, settings.notifs)); // style, otpCopy, quiet, phoneApps
       save();
       ctx.notifs.applySettings();
+      ctx.phoneState?.apply();
       if (ctx.batteryAlerts) ctx.batteryAlerts.setting(!!settings.notifs.batteryAlerts);
       if (ctx.disconnectAlerts && !settings.notifs.disconnectAlerts) ctx.disconnectAlerts.reset();
     },
@@ -637,6 +640,7 @@ function setupIpc(ctx) {
       if (typeof partial.tailscale === 'boolean') settings.net.tailscale = partial.tailscale; // shared/tailnet.js
       if (typeof partial.bleInput === 'boolean') settings.net.bleInput = partial.bleInput; // shared/bleinput.js
       save();
+      ctx.phoneState?.apply();
       ctx.ble.apply();
       if (partial.blePc === false && ctx.bleLook) ctx.bleLook.look(false); // computers off: stop looking now, not at the next tick
       pushState();
@@ -684,7 +688,7 @@ function setupIpc(ctx) {
     setModules(m) {
       if (!m || typeof m !== 'object') return;
       const Mods = require('../../shared/modules.js');
-      settings.modules = typeof m.restored === 'string' ? Mods.restored(settings.modules, m.restored) : Mods.set(settings.modules, String(m.id), m.on === true, m.wasOn === true);
+      settings.modules = typeof m.restored === 'string' ? Mods.restored(settings.modules, m.restored) : Mods.set(settings.modules, String(m.id), m.on === true, m.wasOn === true, m.gone === true);
       save();
       ctx.pushState();
     },
@@ -799,9 +803,17 @@ function setupIpc(ctx) {
       setGroup('app', partial);
       ctx.login.apply(settings.app.openAtLogin);
       ctx.updateAwake();
+      if (partial && 'hideFromShares' in partial) require('../../shared/hideshare.js').apply(require('electron'), settings.app.hideFromShares === true); // General › Privacy
       if (ctx.applyLocalApi) ctx.applyLocalApi(); // General › Local API
     },
     setProximityLock(on) {
+      if (on && typeof on === 'object' && typeof on.away === 'boolean') { // Lock when the phone moves away: {away}
+        settings.app.proximityLockAway = on.away;
+        if (!on.away) ctx.proximityLock?.cancel();
+        save();
+        ctx.phoneState?.apply();
+        return;
+      }
       if (typeof on !== 'boolean') return;
       settings.app.proximityLock = on;
       if (!on) ctx.proximityLock?.cancel();
@@ -909,7 +921,7 @@ function setupIpc(ctx) {
       if (ctx.onLanguage) ctx.onLanguage();
     },
     setTab(tab) {
-      if (!TABS.includes(tab)) return;
+      if (!TABS.includes(tab) && !/^p-[a-z0-9-]{1,62}$/.test(tab)) return; // or a plugin's page
       settings.ui.tab = tab;
       store.saveSettings(settings); // no state push needed; the window already shows it
     },
@@ -990,6 +1002,12 @@ function setupIpc(ctx) {
   });
   ipcMain.handle('qrPair', () => (ctx.qrPair ? ctx.qrPair() : { url: '' })); // Connection: the phone pairing QR code's link
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
+  // Phone apps: the work profile's and cloned apps, and Manage (shared/phoneapps.js, loaded when first asked).
+  let phoneApps = null;
+  ipcMain.handle('phoneApps', (_e, o) => (phoneApps ||= require('../../shared/phoneapps.js').forBridge({
+    bridge: () => ctx.phone && ctx.phone.bridge, views: () => ctx.phoneViews, settings: () => settings.phone,
+    save: (partial) => { Object.assign(settings.phone, partial); save(); },
+  })).act(o));
   // Connection › the phone's preinstalled apps (shared/sysapps.js), the active phone's.
   let sysApps = null;
   ipcMain.handle('sysApps', async (_e, o) => {

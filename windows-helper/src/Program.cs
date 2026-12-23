@@ -434,6 +434,9 @@ namespace MacShare
                     case "windows": Async(c, delegate (Dictionary<string, object> r) { r["windows"] = AppWindows.List(Json.Bool(c, "iconic", false)); }); return;
                     // The Deck (DeckSys.cs): sound devices, Bluetooth, brightness, windows, lock and sleep, apps
                     case "deckAudio": case "deckAudioDefault": case "deckVolume": case "deckBt": case "deckBtRadio": case "deckBtConnect":
+                    case "sysWatch": // plugins' events, told by Windows (SysWatch.cs)
+                        SysWatch.Set(Json.Str(c, "who", ""), Json.Bool(c, "on", false), Emit);
+                        break;
                     case "deckBright": case "deckBrightSet": case "deckWinFront": case "deckMinWins": case "deckWinFrame": case "deckWinOp": case "deckSys":
                     case "deckState": case "deckApps": case "deckAppOpen": case "deckMix": case "deckMixSet": case "deckMedia": case "deckMediaCtl":
                         {
@@ -603,6 +606,7 @@ namespace MacShare
                         c["layout"] = Keys.Layout();
                         c["shift"] = Keys.Layout(true);
                         c["type"] = true;
+                        c["letters"] = Keys.Letters();
                         c["im"] = InputMethods.Current(); // typing with an input method: its language
                         break;
                     case "selectInput": // an input method of the other computer's language ({lang}), or back to ours ({restore}); in line: keys after it go to it
@@ -649,7 +653,7 @@ namespace MacShare
             if (cmd == "folderAt") { reply["path"] = c["path"]; reply["desktop"] = c["desktop"]; }
             if (cmd == "keyLayout")
             {
-                reply["layout"] = c["layout"]; reply["shift"] = c["shift"]; reply["type"] = c["type"]; reply["selectInput"] = true;
+                reply["layout"] = c["layout"]; reply["shift"] = c["shift"]; reply["type"] = c["type"]; reply["letters"] = c["letters"]; reply["selectInput"] = true;
                 if (c["im"] != null) reply["im"] = c["im"];
             }
             if (cmd == "selectInput" && c.ContainsKey("found")) reply["found"] = c["found"];

@@ -35,6 +35,7 @@ UI.tab({
     const proximitySw = UI.switch((v) => api.setProximityLock(v), { label: proximityLabel, disabled: true });
     const proximityHint = t('If the last paired phone disconnects unexpectedly, you have 15 seconds to cancel.');
     const proximityRow = UI.row(proximityLabel, proximityHint, [proximitySw]);
+    const lockAway = UI.lockAwayRow ? UI.lockAwayRow() : null; // shared/ui-near.js
     const lockSw = UI.switch((v) => api.setApp({ lockTogether: v }), { label: t('Lock together') }); // #322, shared/locksync.js
     const fwPill = el('span', { class: 'pill' });
     const fwCheck = UI.button(t('Check again'), () => api.checkFirewall(), 'small');
@@ -101,7 +102,7 @@ UI.tab({
     const styleRow = UI.styleRow((v) => api.setLook({ style: v })); // Glass or Simple (shared/ui-glass.css)
     const themeRow = UI.themeRow((v) => api.setLook({ theme: v }));
     const accentRow = UI.accentRow((v) => api.setLook({ accent: v }));
-    // One page that scrolls, its sections listed beside it; Permissions first.
+    // Its sections listed on the left, the one that is open beside them; Permissions first.
     // Advanced: how input travels (shared/inputlane.js). UDP (tdv2, the default): moves on their own
     // lane beside the session. TCP (tdv1): everything on the session. Read at startup, so Restart shows.
     let protoStart = null; // the protocol this run started with
@@ -123,14 +124,14 @@ UI.tab({
     const notifyRow = UI.row(t('Task alerts'), '', [UI.button(t('Copy'), () => notifyCmd && api.copyText(notifyCmd), 'small')], { literalHint: true });
     notifyRow.hidden = true;
     const engines = UI.enginesRows(); // Engines in use, while connected (shared/ui-engines.js)
-    const modules = UI.modulesCard ? UI.modulesCard() : { card: null, update() {} }; // General › Modules (shared/ui-modules.js; not in Multi-device)
+    const modules = UI.modulesCard ? UI.modulesCard() : { card: null, update() {} }; // General › Plugins & Modules (shared/ui-modules.js)
     // Debug (shared/ui-debug.js, Multi-device): its page opens from here instead of the sidebar.
     const debugBtn = UI.button(t('Open'), () => UI.go('debug'), 'small');
     const debugPill = el('span', { class: 'pill good', text: t('On') });
     debugPill.hidden = true;
     const debugCard = UI.card(t('Debug'), [UI.row(t('Debug'), t('Status, logs, screenshots and diagnostics of any device'), [debugPill, debugBtn])]);
     debugCard.hidden = true;
-    const sections = UI.sections([
+    const sections = UI.sections([ // and what plugins add (shared/ui-plugins.js)
       UI.card(t('Permissions'), [fwRow, btRow, steadyRow]),
       UI.card(t('Startup'), [
         UI.row(t('Open at login'), t('Starts in the tray'), [startup]),
@@ -139,7 +140,10 @@ UI.tab({
         UI.row(t('Keep the display awake'), '', [awakeSeg.el]),
         UI.row(t('Lock together'), t('This computer locks when another connected computer locks, and the other way round. On each computer'), [lockSw]),
       ]),
-      UI.card(t('Security'), [proximityRow]),
+      UI.card(t('Security'), [proximityRow, lockAway && lockAway.el].filter(Boolean)),
+      UI.card(t('Privacy'), [
+        UI.row(t('Hide TwinDesk from screen shares'), t('Not available on Linux: its desktops have no way to leave a window out of a screen share.')),
+      ]),
       UI.card(t('Appearance'), [
         styleRow,
         themeRow,
@@ -168,7 +172,8 @@ UI.tab({
       UI.card(t('Quit'), [
         UI.row(t('Quit TwinDesk'), t('Stops sharing until you open it again'), [UI.button(t('Quit'), () => api.quit(), 'small')]),
       ], { cls: 'keep-on' }),
-    ]);
+      ...(UI.pluginGeneral ? UI.pluginGeneral() : []),
+    ], { tabs: true });
     body.append(sections);
 
     return (s) => {
@@ -195,6 +200,7 @@ UI.tab({
       awakeSeg.set(s.app.keepAwake === false ? 'off' : s.app.keepAwakeAlways === true ? 'always' : 'connected');
       const canLock = s.proximityLockSupported === true;
       proximitySw.disable(!canLock);
+      if (lockAway) lockAway.update(s, canLock);
       proximitySw.set(canLock && s.app.proximityLock === true);
       proximityRow.setHint(canLock ? proximityHint : t('Automatic screen locking is unavailable on this desktop.'));
       lockSw.set(s.app.lockTogether === true);

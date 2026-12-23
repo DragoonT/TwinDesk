@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         shown = false
         Core.get(this).background()
+        Core.get(this).widgets.changed() // a theme or accent chosen here; nothing without a widget
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -175,35 +176,47 @@ private enum class Tab(val title: String, val icon: ImageVector, val colors: Lis
 // Another phone holds the session (Peer.kt; one at a time, so no computer): the pages are that
 // phone's, and only those both phones can do (its caps in peer.info), as a computer's pages adapt to a phone.
 private fun peerMode(core: Core) = core.host == null && core.peer.connected
-private fun peerShown(core: Core, t: Tab): Boolean {
-    val p = core.peer
-    val mine = p.myCaps()
+private fun peerShown(core: Core, t: Tab) = peerHas(t, core.peer.myCaps(), core.peer::can)
+private fun peerHas(t: Tab, mine: Set<String>, can: (String) -> Boolean): Boolean {
     return when (t) {
         Tab.Overview, Tab.Connection, Tab.General, Tab.About -> true
-        Tab.Screen -> p.can("screen")
-        Tab.Clipboard -> p.can("clip")
-        Tab.Notifications -> p.can("notifs")
-        Tab.Files -> p.can("files")
-        Tab.Messages -> p.can("messages") || "messages" in mine
-        Tab.Photos -> p.can("photos") || "photos" in mine
-        Tab.FileAccess -> p.can("fs") || "fs" in mine
-        Tab.Sound -> p.can("sound")
-        Tab.Activity -> p.can("clip") || p.can("notifs") || p.can("files")
-        Tab.Remote -> p.can("trackpad") // a TwinDesk TV: its trackpad (PeerUi TvPad)
+        Tab.Screen -> can("screen")
+        Tab.Clipboard -> can("clip")
+        Tab.Notifications -> can("notifs")
+        Tab.Files -> can("files")
+        Tab.Messages -> can("messages") || "messages" in mine
+        Tab.Photos -> can("photos") || "photos" in mine
+        Tab.FileAccess -> can("fs") || "fs" in mine
+        Tab.Sound -> can("sound")
+        Tab.Activity -> can("clip") || can("notifs") || can("files")
+        Tab.Remote -> can("trackpad") // a TwinDesk TV: its trackpad (PeerUi TvPad)
         else -> false // Calls, Mouse, Keyboard, Remote, ReZume, Media, Camera: a computer's
     }
 }
 
+// What is connected, for the pages' layout (Arrange.kt): each kind has its own. Nothing: the computer's.
+private fun navKind(core: Core) = when { !peerMode(core) -> "computer"; core.peer.isTv -> "tv"; core.peer.peerOs == "ios" -> "ios"; else -> "android" }
+// A kind's layout for Arrange: the pages it can have (as connected now, else as such a device usually is), those
+// in the bar by default first when there is none yet.
+private fun arrangeStart(core: Core, kind: String, default: Boolean): ArrangeStart {
+    val caps = if (kind == "tv") setOf("tv", "trackpad") else core.peer.defaultCaps(kind)
+    val has = { t: Tab -> core.moduleOn(t.name.lowercase()) && (kind == "computer" || (if (kind == navKind(core)) peerShown(core, t) else peerHas(t, core.peer.myCaps()) { it in caps })) }
+    val saved = if (default) null else NavOrder.load(core.store, kind)
+    val first = defaultBar(kind).filter(has).take(4)
+    val tabs = (if (saved != null) ordered(core, kind) else first + (Tab.entries - first.toSet())).filter { it.group != "bottom" && has(it) }
+    return ArrangeStart(tabs.map { ArrangeItem(it.name.lowercase(), tr(it.title), it.icon, it.colors) }, saved?.bar ?: first.size)
+}
+
 // The pages in the person's order (Arrange.kt), General and About last.
-private fun ordered(core: Core): List<Tab> =
-    NavOrder.sort(core.store, Tab.entries.filter { it.group != "bottom" }) { it.name.lowercase() } + Tab.entries.filter { it.group == "bottom" }
+private fun ordered(core: Core, kind: String = navKind(core)): List<Tab> =
+    NavOrder.sort(core.store, kind, Tab.entries.filter { it.group != "bottom" }) { it.name.lowercase() } + Tab.entries.filter { it.group == "bottom" }
 
 // The bottom bar, four pages and More: Home first, Connection second, the same connected or not.
 // Arranged: the first pages shown, as many as chosen.
-private fun bottom(core: Core): List<Tab> = NavOrder.load(core.store)?.let { s -> ordered(core).filter { it.group != "bottom" && shown(core, it) }.take(s.bar) } ?: when {
-    peerMode(core) -> listOf(Tab.Overview, Tab.Connection, Tab.Remote, Tab.Screen, Tab.Files).filter { peerShown(core, it) }.take(4)
-    else -> listOf(Tab.Overview, Tab.Connection, Tab.Screen, Tab.Files)
-}
+private fun bottom(core: Core): List<Tab> = NavOrder.load(core.store, navKind(core))?.let { s -> ordered(core).filter { it.group != "bottom" && shown(core, it) }.take(s.bar) }
+    ?: defaultBar(navKind(core)).filter { !peerMode(core) || peerShown(core, it) }.take(4)
+private fun defaultBar(kind: String) = if (kind == "computer") listOf(Tab.Overview, Tab.Connection, Tab.Screen, Tab.Files)
+    else listOf(Tab.Overview, Tab.Connection, Tab.Remote, Tab.Screen, Tab.Files)
 // Home always; with a phone, only what it can do.
 private fun shown(core: Core, t: Tab) = core.moduleOn(t.name.lowercase()) && // General › Modules (Modules.kt)
     (t != Tab.Deck || (core.host != null && core.deck.offered)) && // the computer has the Deck on
@@ -352,9 +365,7 @@ fun App(core: Core, resumed: Int) {
     if (Guide.open.value) return WirelessGuide(core, ctx, v + resumed)
 
     if (NavOrder.open.value) {
-        val items = ordered(core).filter { it.group != "bottom" && core.moduleOn(it.name.lowercase()) }
-            .map { ArrangeItem(it.name.lowercase(), tr(it.title), it.icon, it.colors) }
-        ArrangeDialog(core.store, items, NavOrder.load(core.store)?.bar ?: BOTTOM.size) { NavOrder.open.value = false }
+        ArrangeDialog(core.store, navKind(core), { kind, default -> arrangeStart(core, kind, default) }) { NavOrder.open.value = false }
     }
     // A history's own view (History.kt): from its page or an Overview shortcut.
     History.view.value?.let { what -> return HistoryScreen(core, v, what) }
@@ -455,7 +466,7 @@ private fun Sidebar(core: Core, v: Int, tab: Tab, go: (Tab) -> Unit) {
         AwayTile(core, v) // the device last connected, while away (Home.kt)
         Devices(core, v) { go(Tab.Overview) }
         var group: String? = null
-        val custom = NavOrder.load(core.store) != null // arranged: no groups' gaps
+        val custom = NavOrder.load(core.store, navKind(core)) != null // arranged: no groups' gaps
         for (t in ordered(core).filter { shown(core, it) }) {
             val g = if (custom && t.group != "bottom") "" else t.group
             if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(pal.line))
@@ -1742,7 +1753,7 @@ private fun FilesPage(core: Core, v: Int) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) core.files.send(core.files.describe(uris), "send") }
     val pickCopy = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) core.fclip.copy(core.files.describe(uris)) }
     PageHead(tr("Files"), tr("Send, copy and drag files."))
-    if (host == null) { NotConnected(core, v); WaitingToSend(core, v); return }
+    if (host == null) { NotConnected(core, v); WaitingToSend(core, v); DriveCards(core, v); return }
 
     core.fclip.incoming?.let { o ->
         MacCard(tr("Copied on {name}", "name" to name)) {
@@ -1794,22 +1805,9 @@ private fun FilesPage(core: Core, v: Int) {
         MacRow(tr("Drop on the phone window"), tr("Files dropped on its window on {name} save here", "name" to name))
     }
 
-    val moving = core.files.sending.map { Triple(tr("Sending {file}", "file" to it.name), Files.pct(it.sent, it.bytes), it.id) } +
-        core.files.receiving.map { Triple(tr("Receiving {files}", "files" to trCount(it.count, "file")), Files.pct(it.got, it.bytes), it.id) }
-    if (moving.isNotEmpty() || core.fclip.status.isNotEmpty()) MacCard(tr("In progress")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, pct, id) in moving) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("$label · $pct%", color = pal.text, modifier = Modifier.weight(1f))
-                    if (core.files.sending.any { it.id == id && it.kind == "send" }) Secondary(tr("Pause")) { core.files.pause(id) }
-                    Secondary(tr("Cancel")) { core.files.cancel(id) }
-                }
-                LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth(), color = pal.accent, trackColor = pal.trackOff)
-            }
-            if (core.fclip.status.isNotEmpty()) Text(core.fclip.status, color = pal.muted)
-        }
-    }
+    if (core.fclip.status.isNotEmpty()) MacCard(tr("In progress")) { Text(core.fclip.status, color = pal.muted, modifier = Modifier.padding(16.dp)) }
     WaitingToSend(core, v)
+    DriveCards(core, v)
     if (core.files.recent.isNotEmpty()) MacCard(tr("Recent")) {
         core.files.recent.take(10).forEachIndexed { i, r -> MacRow(r, "", first = i == 0) }
         MacRow(tr("Clear this list"), tr("List only. Files are kept.")) { Secondary(tr("Clear")) { core.files.clearRecent() } }
@@ -1817,21 +1815,54 @@ private fun FilesPage(core: Core, v: Int) {
     }
 }
 
-// Files waiting to go (Files.Waiting): sent while away, paused, cut off; Resume, Remove, and how long
-// they're kept.
+// What is sent and received (Files.queue): on its way, waiting, paused, stopped, failed, half here, done;
+// its buttons, and how long files wait for a computer that's away. Drawn when Core changes: at most once a
+// second while files move, not at all else.
 @Composable
 internal fun WaitingToSend(core: Core, v: Int) {
-    MacCard(tr("Send queue")) {
-        @Suppress("UNUSED_EXPRESSION") v // capture the revision: Remove and Resume show at once
-        core.files.waiting.forEachIndexed { i, w ->
-            MacRow(w.name, if (w.paused) tr("Paused") else tr("Waiting for {device}", "device" to w.hostName), first = i == 0) {
-                if (w.paused) Primary(tr("Resume")) { core.files.resume(w.id) }
-                Secondary(tr("Remove")) { core.files.forget(w.id) }
+    val ctx = LocalContext.current
+    val rows = remember(v) { core.files.queue }
+    MacCard(tr("Transfers")) {
+        rows.forEachIndexed { i, r ->
+            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.trackOff))
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(r.name, color = pal.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                val who = if (r.who.isEmpty()) "" else tr(if (r.out) "To {device}" else "From {device}", "device" to r.who)
+                val some = tr("{done} of {total}", "done" to FileClip.size(r.moved), "total" to FileClip.size(r.bytes))
+                val state = when (r.state) {
+                    "active" -> listOfNotNull("${Files.pct(r.moved, r.bytes)}%", some, if (r.speed > 0) FileClip.size(r.speed) + "/s" else null, Files.left(r.moved, r.bytes, r.speed)).joinToString(", ")
+                    "waiting" -> tr("Waiting for {device}", "device" to r.who) + if (r.moved > 0) ", $some" else ""
+                    "failed" -> tr("Failed: {error}", "error" to tr(r.error))
+                    "done" -> tr(if (r.out) "Sent" else "Received") + ", " + FileClip.size(r.bytes)
+                    else -> tr(if (r.state == "stopped") "Stopped" else "Paused") + ", $some"
+                }
+                Text(listOf(who, if (r.files > 1) tr("{done} of {total} files", "done" to r.filesDone, "total" to r.files) else "", if (r.files > 1) r.now else "").filter { it.isNotEmpty() }.joinToString(", "), color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (r.state != "done" && r.moved > 0) LinearProgressIndicator(progress = { Files.pct(r.moved, r.bytes) / 100f }, modifier = Modifier.fillMaxWidth(), color = pal.accent, trackColor = pal.trackOff)
+                Text(state, color = if (r.state == "failed") pal.text else pal.muted, fontSize = 13.sp)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (op in listOf("pause", "stop", "resume", "top", "up", "down", "open", "cancel", "delete", "remove")) if (op in r.can) {
+                        val label = when (op) {
+                            "pause" -> tr("Pause"); "stop" -> tr("Stop"); "resume" -> if (r.state == "failed") tr("Retry") else tr("Resume")
+                            "top" -> tr("To the top"); "up" -> tr("Up"); "down" -> tr("Down"); "open" -> tr("Open")
+                            "cancel" -> tr("Cancel"); "delete" -> if (r.moved > 0) tr("Delete") else tr("Remove"); else -> tr("Remove")
+                        }
+                        Secondary(label) { if (op == "open") core.files.openOf(r.id)?.let { runCatching { ctx.startActivity(it) } } else core.files.act(op, r.id) }
+                    }
+                }
             }
+        }
+        val pausable = rows.count { "pause" in it.can }
+        val resumable = rows.count { "resume" in it.can }
+        val live = rows.count { it.state != "done" }
+        if (pausable > 1 || resumable > 1 || live > 1 || live < rows.size) androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (pausable > 1) Secondary(tr("Pause all")) { core.files.act("pauseAll", "") }
+            if (resumable > 1) Secondary(tr("Resume all")) { core.files.act("resumeAll", "") }
+            if (live > 1) Secondary(tr("Cancel all")) { core.files.act("cancelAll", "") }
+            if (live < rows.size) Secondary(tr("Clear finished")) { core.files.act("clear", "") }
         }
         val hours = core.files.keepHours
         val label = when (hours) { 0 -> tr("Off"); 1 -> tr("1 hour"); 168 -> tr("1 week"); else -> tr("1 day") }
-        MacRow(tr("Keep queued files"), tr("Sent once the device is online") + " · " + label, first = core.files.waiting.isEmpty()) {
+        MacRow(tr("Keep queued files"), tr("Sent once the device is online") + " · " + label, first = rows.isEmpty()) {
             Secondary(tr("Change")) { core.files.setKeepHours(when (hours) { 0 -> 1; 1 -> 24; 24 -> 168; else -> 0 }) }
         }
     }
@@ -2193,6 +2224,8 @@ private fun GeneralPage(core: Core, v: Int) {
         }
     }
     if (tab == "connections") {
+        NearCard(core, v) // Near.kt
+        ContactsBackupCard(core, v) // ContactsDump.kt
         if (core.hosts().isNotEmpty()) MacCard(tr("Paired computers")) {
             @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
             core.hosts().forEachIndexed { i, h ->
