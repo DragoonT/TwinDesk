@@ -29,10 +29,13 @@ function setupIpc(ctx) {
     if (!require('../../shared/i18n.js').savedLanguage(language)) return;
     change('ui', { language }, () => ctx.onLanguage());
   });
-  // General › Appearance: { theme } and/or { accent } ('' follows the system); local only.
-  handle('setLook', (o) => o && typeof o === 'object' && change('ui', {
-    ...(typeof o.theme === 'string' ? { theme: o.theme } : {}), ...(typeof o.accent === 'string' ? { accent: o.accent } : {}),
-  }, () => ctx.onLook && ctx.onLook()));
+  // General › Appearance: { style }, { theme }, { accent } ('' follows the system) and/or { themeAccent } (a theme's own); local only.
+  // {}: the plugins' themes changed (shared/plugins-app.js), so only the window is told.
+  handle('setLook', (o) => {
+    if (!o || typeof o !== 'object') return;
+    const p = Object.fromEntries(['style', 'theme', 'accent', 'themeAccent'].filter((k) => typeof o[k] === 'string').map((k) => [k, o[k]]));
+    if (Object.keys(p).length) change('ui', p, () => ctx.onLook && ctx.onLook()); else ctx.push();
+  });
   // Calls, Messages and Photos (shared/phonehub.js, loaded the first time it's used).
   handle('hub', (r) => ctx.phoneHub().act(r));
 
@@ -191,6 +194,7 @@ function setupIpc(ctx) {
     const p = partial || {};
     const next = {};
     if (typeof p.auto === 'boolean') next.auto = p.auto;
+    if (typeof p.remind === 'boolean') next.remind = p.remind;
     if (typeof p.skipped === 'string') next.skipped = p.skipped;
     if (typeof p.install === 'boolean') next.install = p.install;
     change('updates', next, () => { if ('install' in next) ctx.updates.setInstall(next.install); ctx.updates.start(); });
@@ -209,6 +213,7 @@ function setupIpc(ctx) {
     if (a) shell.openExternal(a.url);
   });
   handle('clearHistory', () => clip.clearHistory());
+  handle('clearNotifHistory', () => notifs.clearHistory());
   handle('pinHistory', (arg) => arg && clip.pinHistory(Number(arg.index), arg.on === true)); // shared/cliprecent.js
   handle('setTab', (tab) => change('ui', { tab }));
   handle('setChats', (on) => { change('ui', { chats: on === true }); if (ctx.chats && ctx.chats()) ctx.chats().sync(); }); // Messages: WhatsApp, Telegram and Instagram there too
@@ -231,7 +236,7 @@ function setupIpc(ctx) {
   // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
   // this computer's own speakers' volume (read with no level).
   handle('soundRoute', (o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && (Array.isArray(o.outs) || o.outs === null)) sound.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); ctx.push(); });
-  handle('soundSpeakers', (list) => { if (Array.isArray(list) && list.length <= 32 && sound.setSpeakers) sound.setSpeakers(list); }); // this computer's speakers, from the settings window (every device's mixer lists them)
+  handle('soundSpeakers', (list) => { if (Array.isArray(list) && list.length <= 32) { const last = ctx.speakersLast && ctx.speakersLast(); if (last) last.set(list); else if (sound.setSpeakers) sound.setSpeakers(list); } }); // this computer's speakers, from the settings window (every device's mixer lists them)
   handle('soundOwn', (v) => { const o = ctx.ownSound && ctx.ownSound(); if (!o) return; if (Array.isArray(v) && v.length <= 8) o.set(v); else if (v && typeof v === 'object' && typeof v.mode === 'string') o.mode(v.mode); else if (v && typeof v === 'object' && typeof v.def === 'string') o.setDefault(v.def); ctx.push(); }); // This device: System default or Choose devices, the speakers picked (own-sound.js)
   handle('soundVolume', (level) => require('../../shared/sound-local.js').volume(process.platform, kvm.helper, level).catch(() => ({ volume: null })));
   handle('phoneMedia', (m) => m && ctx.nowPlaying && ctx.nowPlaying.control(String(m.a || ''), m.pos));
@@ -343,6 +348,7 @@ function setupIpc(ctx) {
     change('pcScreen', partial, () => { pcScreen.applyInput(); if (!settings.pcScreen.input) pcApps.input.release(); if (settings.pcScreen.extendSize !== size) pcScreen.sizeExtend(); else pcScreen.apply(); });
   });
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));
+  handle('ownApps', () => (pcApps && pcApps.ownApps ? pcApps.ownApps() : [])); // Apps › Apps it can open (shared/ui-apps-share.js)
   handle('setPcApps', (partial) => change('pcApps', partial, () => { pcApps.apply(); pcApps.input.release(); if (peerApps) peerApps.apply(); }));
   handle('setPcScreenMode', (mode) => pcScreen.setMode(mode));
   // Share screen to one target: { mode: 'off'|'mirror'|'extend', displayId? } for device `id` (screen-mesh stream table).
@@ -532,6 +538,7 @@ function setupIpc(ctx) {
   handle('setNet', (partial) => {
     if (partial?.ble === false && settings.net.ble !== false) ctx.proximityLock?.reset();
     change('net', partial, () => { ctx.applyNet(); ctx.phoneState?.apply(); });
+    if (partial?.autoPhone === true) require('../../shared/autophone.js').kick();
   });
   handle('setMesh', (partial) => change('mesh', partial, () => ctx.applyMesh && ctx.applyMesh()));
   // Debug (shared/debug-start.js, docs/debug.md): ask any device of the mesh; who may debug this computer.

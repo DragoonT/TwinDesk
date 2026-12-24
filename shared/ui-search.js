@@ -16,7 +16,7 @@
     const app = mac ? 'mac' : 'windows';
     const names = {};
     const web = new Set(UI.tabs.filter((d) => d.web).map((d) => UI.baseOf(d))); // a web device's own pages
-    for (const b of document.querySelectorAll('#nav .nav-item[data-base]')) {
+    for (const b of document.querySelectorAll(':is(#nav, #nav-pins) .nav-item[data-base]')) {
       const l = b.querySelector('.label');
       if (l && !names[b.dataset.base] && !web.has(b.dataset.base)) names[b.dataset.base] = l.textContent;
     }
@@ -34,10 +34,13 @@
     for (const [id, pageTitle] of Object.entries(names)) {
       const page = UI.pageEl ? UI.pageEl(id) : document.getElementById('page-' + id); // a page not built yet is built now (UI.lazyView)
       if (!page) continue;
+      // Drawn first, as its closed settings view's rows are listed: drawing hides those that don't apply.
+      if (UI.renderOf && page.querySelector('.feed-settings')) UI.renderOf(id);
       for (const row of page.querySelectorAll('.row')) {
         if (row.dataset.literal !== undefined) continue;
         let hidden = false;
-        for (let n = row; n && n !== page; n = n.parentElement) if (n.hidden) { hidden = true; break; }
+        // A closed settings view (.feed-settings) doesn't count: picking the row opens it.
+        for (let n = row; n && n !== page; n = n.parentElement) if (n.hidden && !n.classList.contains('feed-settings')) { hidden = true; break; }
         if (hidden) continue;
         const l = row.querySelector(':scope > .text > .label');
         const label = l && l.textContent.trim();
@@ -62,18 +65,7 @@
     let at = 0;
     const pick = (e) => {
       close();
-      // A page hidden while nothing is connected opens anyway, its switches greyed as before, until
-      // another page is shown (UI.tourPeek lets a hidden page show).
-      const want = UI.pick ? UI.pick(e.id) : e.id; // the version of the page shown for the device kind
-      const def = UI.tabs.find((d) => d.id === want) || UI.tabs.find((d) => UI.baseOf(d) === e.id);
-      if (def && def.hidden && UI.state && def.hidden(UI.state)) {
-        UI.tourPeek = def.id;
-        const page = UI.pageEl ? UI.pageEl(def.id) : document.getElementById('page-' + def.id);
-        if (page) {
-          const mo = new MutationObserver(() => { if (page.hidden) { mo.disconnect(); if (UI.tourPeek === def.id) UI.tourPeek = null; } });
-          setTimeout(() => mo.observe(page, { attributes: true, attributeFilter: ['hidden'] }), 0);
-        }
-      }
+      UI.peek(e.id); // a page hidden for now opens anyway (shared/ui-kinds.js), its switches greyed as before
       if (e.sec && UI.goSection) UI.goSection(e.id, e.sec); else UI.go(e.id);
       // A setting: scrolled to and lit up for a moment.
       if (e.row) setTimeout(() => {

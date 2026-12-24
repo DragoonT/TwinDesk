@@ -12,7 +12,7 @@
 // Extend (a virtual monitor from Mutter on Wayland, a spare output on X11).
 const { lanType } = require('../../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const FolderMenu = require('../../shared/foldermenu.js'); // the file manager's Share this folder
-const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, Notification, shell } = require('electron');
 require('../../shared/wallpaper.js').install(); // Home's This computer card: the desktop picture, small
 const { Updates } = require('../../shared/updates.js');
 const { aboutInfo } = require('../../shared/about.js');
@@ -627,7 +627,7 @@ function start() {
   let senders = 0;
   const MeshSender = require('./sender');
   pcScreen = new (require('../../shared/pcscreen-set.js').PcScreenSet)({
-    hub, model: PcScreen.displayModel, onChange: pushState,
+    hub, model: PcScreen.displayModel, onChange: pushState, stopOnDrop: () => settings.pcScreen.stopOnDrop,
     make: (scoped, extendFree) => {
       const pc = new PcScreen({ link: scoped, helper, sender: new MeshSender(scoped, 1000000 * ++senders), vdd, settings, popup: (kind, text) => hud.show(kind, text), inputAllowed: () => kvm.mode === 'home', onChange: pushState, needDriver: () => goTab('pc-mac') });
       pc.extendFree = extendFree;
@@ -645,7 +645,7 @@ function start() {
   let appSenders = 0;
   pcApps = require('../../shared/papps-mesh.js').pcAppsSet({
     hub,
-    empty: () => ({ allow: false, macAccepts: false, open: 0, streaming: 0, moved: 0, moveWindows: settings.pcApps.moveWindows, moveKey: settings.pcApps.moveKey, message: '' }),
+    empty: () => ({ allow: false, macAccepts: false, open: 0, streaming: 0, moved: 0, moveWindows: settings.pcApps.moveWindows, moveKey: settings.pcApps.moveKey, hidden: settings.pcApps.hidden || [], message: '' }),
     make: (l, pid) => new PcApps({
       link: l, allows: () => consent.get(pid, 'apps', 'out'), helper, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState,
       sender: new (require('./sender'))(l, 500000000 + 1000000 * ++appSenders), // its windows' rtc2 sessions, numbered apart from the screens'
@@ -782,7 +782,7 @@ function start() {
   if (!modulesAtStart.includes('drop')) drop = require('../../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.LINUX, settings: () => settings, save: saveSettings, push: pushState, hub }, () => mainWin);
   // Plugins (shared/plugins-app.js, docs/plugins.md): the Plugins window, and the store's plugins that are on.
   plugins = require('../../shared/plugins-app.js').start({ system: 'linux', modules: () => require('../../shared/modules.js').view(settings.modules, modulesAtStart), language: () => i18n.locale, id: () => device.id, name: () => device.name, updates: () => settings.updates.auto !== false, hub,
-    deps: () => ({ mesh: hub, settings, t, goTab, discovery, notifs, devctl, kvm, helper, actions: ipc.calls, phones: phone, fileRecv, files: fileDrop, api: localApi && localApi.actions, hub: loadHub, phoneCtx: (pid) => phoneLink.ctxOf(pid), clipboard: () => require('../wlclip').clipboard() }) }, () => mainWin);
+    deps: () => ({ mesh: hub, settings, t, goTab, discovery, notifs, devctl, kvm, helper, actions: ipc.calls, phones: phone, fileRecv, files: fileDrop, api: localApi && localApi.actions, hub: loadHub, shelf: showFileShelf, phoneCtx: (pid) => phoneLink.ctxOf(pid), clipboard: () => require('../wlclip').clipboard(), flash: () => require('../edgeflash') }) }, () => mainWin);
   // The mesh's computers for a phone, read only (shared/mesh-view.js): names, connected, a laptop's battery.
   meshView = require('../../shared/mesh-view.js').onHub({ hub, mesh, selfId: device.id, name: () => device.name, os: P.OS.LINUX, devLocal: devctl.local, onChange: pushState });
   // Controller sharing (Camera & Controller, shared/pad-share.js): this computer's controller on another, or theirs here.
@@ -1010,6 +1010,8 @@ function startPhone(server, pairing) {
     },
   });
   loadBtAudio();
+  // Connect to a paired phone when it's nearby (General › Startup).
+  require('../../shared/autophone.js').autoPhone({ on: () => settings.net.autoPhone === true, nearby: () => phone.nearby(), changes: [discovery, phone], powerMonitor: require('electron').powerMonitor, invite: (address) => discovery.invite(address, true) });
   // A phone notification clicked here: its app in a window (on the phone it came from).
   notifs.onClick = (m) => {
     const u = phone.unit(m.originId);
@@ -1489,7 +1491,7 @@ function showFileShelf(o = {}) {
   fileShelf ||= new (require('../../shared/file-shelf.js').FileShelves)({ recent: () => (fileRecv && fileRecv.recent) || [], t,
     devices: () => (hub ? hub.peers().filter((d) => d.connected).map((d) => ({ id: d.id, name: d.name, os: d.os })) : []),
     send: (paths, id) => { const u = fileDrop.unit && fileDrop.unit(id); (u || fileDrop).send(paths); }, });
-  fileShelf.show({ view: o.view || 'recent', at: o.at });
+  fileShelf.show({ view: o.view || 'recent', at: o.at, add: o.add });
 }
 // File Sharing › File Shelf › Shake to open (shared/shelf-watch.js): made only once it has been on.
 let shelfWatcher = null;
@@ -1742,7 +1744,7 @@ function buildState() {
     drop: drop ? drop.state() : null, // Drop (shared/drop-host.js): the page asks for the room when rev changes
     // Calls, Messages and Photos: the settings alone until the hub is loaded (setupHub).
     hub: phoneHub ? phoneHub.view : { ...settings.hub, connected: false },
-    net: { ...(net ? net.view : {}), ...hotspotView(), side: wifi ? wifi.side : null, location: false, ble: settings.net.ble, blePc: false, bleWifiOff: settings.net.bleWifiOff, bleOff, radio: bleHost ? bleHost.radio : bleGuest ? bleGuest.state : 'off', transport: link.current ? link.current.transport : '', lan: lanType(link.current && link.current.address), tailscale: settings.net.tailscale !== false, tailnet: require('../../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true, iface: settings.net.iface || '', ifaces: ifaceChoices() },
+    net: { ...(net ? net.view : {}), ...hotspotView(), side: wifi ? wifi.side : null, location: false, ble: settings.net.ble, blePc: false, autoPhone: settings.net.autoPhone === true, bleWifiOff: settings.net.bleWifiOff, bleOff, radio: bleHost ? bleHost.radio : bleGuest ? bleGuest.state : 'off', transport: link.current ? link.current.transport : '', lan: lanType(link.current && link.current.address), tailscale: settings.net.tailscale !== false, tailnet: require('../../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true, iface: settings.net.iface || '', ifaces: ifaceChoices() },
   };
 }
 

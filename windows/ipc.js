@@ -37,10 +37,13 @@ function setupIpc(ctx) {
     if (!require('../shared/i18n.js').savedLanguage(language)) return;
     change('ui', { language }, () => ctx.onLanguage());
   });
-  // General › Appearance: { style }, { theme } and/or { accent } ('' follows the system); local only.
-  handle('setLook', (o) => o && typeof o === 'object' && change('ui', {
-    ...(typeof o.style === 'string' ? { style: o.style } : {}), ...(typeof o.theme === 'string' ? { theme: o.theme } : {}), ...(typeof o.accent === 'string' ? { accent: o.accent } : {}),
-  }, () => ctx.onLook && ctx.onLook()));
+  // General › Appearance: { style }, { theme }, { accent } ('' follows the system) and/or { themeAccent } (a theme's own); local only.
+  // {}: the plugins' themes changed (shared/plugins-app.js), so only the window is told.
+  handle('setLook', (o) => {
+    if (!o || typeof o !== 'object') return;
+    const p = Object.fromEntries(['style', 'theme', 'accent', 'themeAccent'].filter((k) => typeof o[k] === 'string').map((k) => [k, o[k]]));
+    if (Object.keys(p).length) change('ui', p, () => ctx.onLook && ctx.onLook()); else ctx.push();
+  });
   // Calls, Messages and Photos (shared/phonehub.js, loaded the first time it's used).
   handle('hub', (r) => ctx.hub().act(r));
   handle('textBackup', () => ctx.hub().textBackup()); // Messages › Back up texts and calls (shared/textbackup.js)
@@ -162,6 +165,7 @@ function setupIpc(ctx) {
     const p = partial || {};
     const next = {};
     if (typeof p.auto === 'boolean') next.auto = p.auto;
+    if (typeof p.remind === 'boolean') next.remind = p.remind;
     if (typeof p.skipped === 'string') next.skipped = p.skipped;
     if (typeof p.install === 'boolean') next.install = p.install;
     change('updates', next, () => { if ('install' in next) ctx.updates.setInstall(next.install); ctx.updates.start(); });
@@ -376,6 +380,7 @@ function setupIpc(ctx) {
     change('pcScreen', partial, () => { pcScreen.applyInput(); if (!settings.pcScreen.input) pcApps.input.release(); if (settings.pcScreen.extendSize !== size) pcScreen.sizeExtend(); else pcScreen.apply(); });
   });
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));
+  handle('ownApps', () => (pcApps && pcApps.ownApps ? pcApps.ownApps() : [])); // Apps › Apps it can open (shared/ui-apps-share.js)
   handle('setPcApps', (partial) => change('pcApps', partial, () => { pcApps.apply(); pcApps.input.release(); if (peerApps) peerApps.apply(); }));
   handle('setPcScreenMode', (mode) => pcScreen.setMode(mode));
   // A phone as the peer (phone.js, phone-bridge.js, phoneview.js; there once our server runs)
@@ -454,6 +459,7 @@ function setupIpc(ctx) {
   handle('setNet', (partial) => {
     if (partial?.ble === false && settings.net.ble !== false) ctx.proximityLock?.reset();
     change('net', partial, () => { ctx.applyNet(); ctx.phoneState?.apply(); });
+    if (partial?.autoPhone === true) require('../shared/autophone.js').kick();
   });
   handle('netCancel', () => { ctx.proximityLock?.reset(); return ctx.net?.cancel(); });
   handle('netJoinHotspot', (arg) => ctx.joinHotspot(arg));

@@ -55,6 +55,7 @@ function pcWindow(dir) {
     settings, buildState: state, save() {}, push, sound: { setSpeakers() {}, apply() {} }, onLanguage() {}, phone: { assetsView: () => ({ wallpaper: '', apps: [] }) },
     link: { peerOs: 'win' }, peerApps: { refresh() {} }, apps: { refresh() {} },
     hub: Object.assign(() => ({ act() {} }), { bus: { onPeer() {}, on() {} } }), phoneHub: () => ({ act() {} }),
+    updates: { start() {}, setInstall() {} },
   });
   return { win, push, settings };
 }
@@ -95,6 +96,7 @@ function macWindow(dir) { // as shared/test/kinds-mac-window.js
     phone: { assetsView: () => ({ apps: [], wallpaper: '' }) },
     server: Object.assign(new (require('events').EventEmitter)(), { current: null, server: { current: null } }),
     hub: Object.assign(() => ({ act() {} }), { bus: { onPeer() {}, on() {} } }), phoneHub: () => ({ act() {} }),
+    updates: { start() {}, setInstall() {} },
   });
   return { win, push, settings };
 }
@@ -108,7 +110,7 @@ async function run() {
   const link = Object.assign(new (require('events').EventEmitter)(), { current: { deviceId: 'phone1', name: 'Pixel', os: 'android' }, send: () => true });
   const plugins = require('../plugins-app.js').start({
     system: mac ? 'mac' : mode.startsWith('linux') ? 'linux' : 'win', link, modules: () => Mods.view(settings.modules, []), language: () => 'en', name: () => 'This PC', id: () => 'local', updates: () => false, log: (x) => { if (process.env.LOG) console.log(x); },
-    deps: () => ({ settings, t: (x) => x, actions: {}, notifs: { history: [] }, phone: { info: {}, apps: [] }, views, hub: () => null }),
+    deps: () => ({ settings, goTab: (tab) => win.webContents.send('go', tab), t: (x) => x, actions: {}, notifs: { history: [] }, phone: { info: {}, apps: [] }, views, hub: () => null }),
   }, () => win);
   const js = (code) => win.webContents.executeJavaScript(code, true);
   const shot = async (name, w = win) => {
@@ -126,7 +128,7 @@ async function run() {
   // ---- before it runs, then its page ----
   await load();
   push();
-  assert.ok(await js("[...document.querySelectorAll('#nav .nav-item .label')].some((x) => x.textContent === 'Full')"), 'in the sidebar');
+  assert.ok(await js("[...document.querySelectorAll(':is(#nav, #nav-pins) .nav-item .label')].some((x) => x.textContent === 'Full')"), 'in the sidebar');
   assert.ok(await js("!!UI.tabs.find((d) => d.id === 'p-full-sheet')"));
   await js("UI.go('p-full-main')");
   await until('Starting', () => js("/Starting/.test(document.getElementById('page-p-full-main').textContent)"));
@@ -134,8 +136,16 @@ async function run() {
   assert.strictEqual(await js("document.querySelector('#page-p-full-main .plugin-icon').naturalWidth"), 1, 'its icon');
   await shot('1-page');
   const page = '#page-p-full-main';
-  await click(page + ' .switch');
-  await until('switched, and drawn again', async () => (await got()).some((x) => x[0] === 'on' && x[1] === true) && js(`document.querySelector('${page} .switch').checked`));
+  await click(page + ' .card .switch');
+  await until('switched, and drawn again', async () => (await got()).some((x) => x[0] === 'on' && x[1] === true) && js(`document.querySelector('${page} .card .switch').checked`));
+  // Off and on again, in the page's header.
+  const power = `${page} .page-head .plugin-power`;
+  await click(power);
+  await until('off', () => js(`!document.querySelector('${power}').checked && document.querySelectorAll('${page} .card .row').length === 1`));
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(USER, 'plugins.json'), 'utf8')).installed.full.on, false, 'kept');
+  await shot('1b-off');
+  await click(power);
+  await until('on again', () => js(`document.querySelector('${power}').checked && document.querySelectorAll('${page} .card .row').length > 100`));
   await js(`(() => { const s = document.querySelector('${page} select'); s.value = '0'; s.dispatchEvent(new Event('change')); const i = document.querySelector('${page} input.plugin-input'); i.value = 'new'; i.dispatchEvent(new Event('change')); })()`);
   await click(page + ' .btn', 'Go');
   await until('select, input, button', async () => { const g = JSON.stringify(await got()); return g.includes('["mode","a"]') && g.includes('["name","new"]') && g.includes('["go",1]'); });
@@ -173,11 +183,80 @@ async function run() {
   await click('#page-general .sec-link', 'Plugins & Modules');
   assert.deepStrictEqual(await shown(), ['Plugins & Modules']);
   await shot('3-general');
+
+  // ---- Appearance: New badges and Update reminders ----
+  await click('#page-general .sec-link', 'Appearance');
+  const flip = (label) => js(`(() => { const i = document.querySelector('#page-general [aria-label="${label}"]'); i.click(); return i.checked; })()`);
+  await js("[...document.querySelectorAll('#page-general .row')].find((r) => r.textContent.startsWith('New badges')).scrollIntoView({ block: 'center' })");
+  await shot('3b-appearance');
+  await until('a New badge', () => js("!!document.querySelector('#nav .new-pill')"));
+  assert.strictEqual(await flip('New badges'), false);
+  assert.ok(await js("!document.querySelector('.new-pill') && !UI.newPill('activity') && localStorage.getItem('td.new.off') === '1'"), 'no badges');
+  assert.strictEqual(await flip('New badges'), true);
+  await until('the badges are back', () => js("!!document.querySelector('#nav .new-pill')"));
+  await flip('Update reminders');
+  await until('kept', () => settings.updates.remind === false);
+
+  // ---- Plugins in the sidebar, right above General; Arrange's switch hides it ----
+  const nav = () => js("[...document.querySelectorAll(':is(#nav, #nav-pins) > li')].filter((l) => !l.hidden).map((l) => l.classList.contains('sep') ? '-' : l.textContent.trim())");
+  const above = async () => { const l = await nav(); const i = l.indexOf('General'); return [l[i - 1], l[i]]; };
+  assert.deepStrictEqual(await above(), ['Plugins', 'General']);
+  await js('UI.arrangeOpen()');
+  await shot('3c-arrange');
+  const arrange = async (button) => { await js("document.querySelector('.arrange-plugins .switch').click()"); await click('.arrange-actions .btn', button); };
+  await arrange('Cancel');
+  assert.deepStrictEqual(await above(), ['Plugins', 'General'], 'Cancel leaves it');
+  await js('UI.arrangeOpen()');
+  await arrange('Done');
+  assert.ok(!(await nav()).includes('Plugins'), 'hidden');
+  await load(); await until('drawn', nav);
+  assert.ok(!(await nav()).includes('Plugins'), 'still hidden after a restart');
+  await js('UI.arrangeOpen()');
+  await arrange('Done');
+  assert.deepStrictEqual(await above(), ['Plugins', 'General']);
+
+  // ---- the speakers are listed only when they're needed ----
+  await js("(() => { window.listed = 0; const m = navigator.mediaDevices, was = m.enumerateDevices.bind(m); m.enumerateDevices = () => { window.listed++; return was(); }; })()");
+  push(); await delay(400);
+  assert.strictEqual(await js('window.listed'), 0, 'connected, sound off: not listed');
+  if (!mac) { settings.audio.send = true; push(); await until('sound on: listed', () => js('window.listed === 1')); settings.audio.send = false; }
+  await js("UI.go('audio')");
+  await until('the mixer lists them', () => js('window.listed >= 1'));
+  await delay(300);
+  assert.strictEqual(await js('window.listed'), 1, 'once');
+  await js("UI.go('general')");
   await click('#page-general .sec-link', 'Rules');
   await until('its section', () => js("/Two rules/.test(document.querySelector('#page-general .plugin-spot').textContent)"));
   await shot('4-general-plugin');
   await js("UI.go('files')"); await js("UI.go('general')");
   assert.deepStrictEqual(await shown(), ['Rules'], 'kept while the window is open');
+
+  // ---- scrolling on at a section's end: held back, then the next one ----
+  const wheel = (dy, n = 1) => js(`(async () => { const c = document.getElementById('content'); for (let i = 0; i < ${n}; i++) { c.querySelector('#page-general').dispatchEvent(new WheelEvent('wheel', { deltaY: ${dy}, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 20)); } })()`);
+  const list = await js("[...document.querySelectorAll('#page-general .sec-link')].filter((b) => !b.hidden).map((b) => b.textContent)");
+  const put = (y) => js(`document.getElementById('content').scrollTop = ${y}`);
+  await click('#page-general .sec-link', list[1]);
+  await put(1e6);
+  await delay(300);
+  await wheel(100);
+  assert.deepStrictEqual(await shown(), [list[1]], 'one notch at the end: held back');
+  assert.ok(await js("/translateY\\(-/.test(document.querySelector('#page-general .sec-body').style.transform) || matchMedia('(prefers-reduced-motion: reduce)').matches"), 'and it leans');
+  await delay(500);
+  assert.strictEqual(await js("document.querySelector('#page-general .sec-body').style.transform"), '', 'let go: back');
+  await wheel(100, 3);
+  assert.deepStrictEqual(await shown(), [list[2]], 'scrolled on: the next one');
+  await wheel(100, 8);
+  assert.deepStrictEqual(await shown(), [list[2]], 'only one for one scroll');
+  await delay(900);
+  await put(0);
+  await wheel(-100, 3);
+  assert.deepStrictEqual(await shown(), [list[1]], 'up: the one before');
+  assert.ok(await js("(() => { const c = document.getElementById('content'); return c.scrollTop + c.clientHeight >= c.scrollHeight - 2; })()"), 'at its end');
+  await delay(900);
+  await click('#page-general .sec-link', list[0]);
+  await delay(300);
+  await wheel(-100, 6);
+  assert.deepStrictEqual(await shown(), [list[0]], 'nothing before the first');
   await js("UI.goSection('general', 'Startup')");
   await until('gone to', async () => (await shown())[0] === 'Startup');
   await js("UI.reveal([...document.querySelectorAll('#page-general .row')].find((x) => /Accent/.test(x.textContent)))");
@@ -188,6 +267,27 @@ async function run() {
   await shot('5-general-narrow');
   win.setSize(1100, 850);
   await delay(200);
+
+  // ---- Open in the Plugins window: its page in the sidebar, never a window of its own ----
+  await js("UI.go('files')");
+  await js("UI.api.plugins({ do: 'open' })");
+  const store = await until('the Plugins window', () => BrowserWindow.getAllWindows().find((w) => /plugins-window/.test(w.webContents.getURL())));
+  const inStore = (code) => store.webContents.executeJavaScript(code, true);
+  const toInstalled = (w) => until('Installed', () => w.webContents.executeJavaScript("(() => { const b = document.querySelector('[data-key=\"tab:installed\"]'); if (!b) return false; b.click(); return true; })()", true)); // it opens on Browse
+  await toInstalled(store);
+  const openIt = "document.querySelector('[data-key=\"open:full\"]')";
+  await until('Open', () => inStore(`(() => { const b = ${openIt}; if (!b || b.disabled) return false; b.click(); return true; })()`));
+  await until('its page, in the window', () => js("!!document.getElementById('page-p-full-main').offsetParent"));
+  assert.strictEqual(BrowserWindow.getAllWindows().length, 2, 'no window of its own');
+  await inStore("window.plugins.act({ do: 'set', id: 'full', on: false }).then(() => 1)");
+  await load(); // as after a restart, without it
+  await inStore("window.plugins.act({ do: 'set', id: 'full', on: true }).then(() => 1)");
+  await until('Restart needed, and no Open yet', () => inStore(`!${openIt} && /Restart needed/.test(document.getElementById('list').textContent)`));
+  await load();
+  store.webContents.reload(); // a restart opens it anew
+  await until('Open again', () => inStore(`(() => { const b = document.querySelector('[data-key="tab:installed"][aria-selected="false"]'); if (b) b.click(); return !!${openIt}; })()`));
+  store.close();
+  await until('closed', () => BrowserWindow.getAllWindows().length === 1);
 
   // ---- a page of its own html, over the window's page ----
   await js("UI.go('p-full-sheet')");
@@ -235,6 +335,48 @@ async function run() {
   assert.ok(!small.isFocused(), 'it never takes the keyboard');
   await op('windowClose');
 
+  // A floating one: at the top edge over everything, see-through, growing from its edge.
+  const { screen } = require('electron');
+  const named = (re) => BrowserWindow.getAllWindows().find((w) => re.test(w.webContents.getURL()));
+  await op('float', { at: 'top', over: true, transparent: true, width: 220, height: 34 });
+  const bar = await until('the floating window', () => { const w = named(/small\.html/); return w && w.isVisible() && w; });
+  const b0 = screen.getDisplayMatching(bar.getBounds()).bounds;
+  const least = (w, h) => (process.platform === 'win32' ? [Math.max(32, w), Math.max(39, h)] : [w, h]); // Windows' own; the rest is cut off
+  const top = (w, h) => { const b = bar.getBounds(); return String([b.width, b.height]) === String(least(w, h)) && Math.abs(b.x + w / 2 - b0.x - b0.width / 2) <= 1 && (b.y === b0.y || process.platform === 'linux'); };
+  assert.ok(top(220, 34), JSON.stringify([bar.getBounds(), b0]));
+  assert.ok(!bar.isFocused() && bar.isAlwaysOnTop());
+  await op('floatDo', { what: 'place', arg: { width: 460, height: 180 } });
+  await until('grown from its edge', () => top(460, 180));
+  await until('drawn too', () => bar.webContents.executeJavaScript('innerWidth === 460'));
+  await shot('8-float', bar);
+  // Files dropped on it: their paths go to the plugin, never to the page; without the files capability nowhere.
+  bar.webContents.debugger.attach();
+  const drop = async () => { for (const type of ['dragEnter', 'dragOver', 'drop']) await bar.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, x: 40, y: 20, data: { items: [], files: [__filename], dragOperationsMask: 1 } }); };
+  await bar.webContents.executeJavaScript("addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); TwinDesk.drop([...e.dataTransfer.files]); }); 1");
+  await drop();
+  await until('dropped', async () => JSON.stringify(await got()).includes('["drop"'));
+  assert.ok(JSON.stringify(await got()).includes(JSON.stringify(['drop', [__filename]])), 'its path, to the plugin');
+  bar.webContents.debugger.detach();
+  assert.ok(/needs files/.test((await op('floatDo', { what: 'drag', arg: ['relative.txt'] })).error || '') === false, 'it has files');
+  assert.strictEqual((await op('floatDo', { what: 'drag', arg: ['relative.txt'] })).value, false, 'no file: no drag');
+  // TwinDesk's question is never under it: it goes while one is open, and comes back.
+  const over = op('cap', { path: 'confirm', args: [{ title: 'Over it?', timeout: 6000 }] });
+  await until('out of the way', () => named(/plugin-confirm/) && !bar.isVisible());
+  await op('floatDo', { what: 'show' });
+  assert.ok(!bar.isVisible(), 'nor can it come back over the question');
+  named(/plugin-confirm/).close();
+  assert.deepStrictEqual(await over, { ok: true, value: 'deny' });
+  await until('back', () => bar.isVisible());
+  await op('floatDo', { what: 'hide' });
+  await op('floatDo', { what: 'close' });
+  // A thin strip along an edge: a plugin's portal.
+  await op('float', { at: 'left', transparent: true, width: 2, height: 300 });
+  const strip = await until('the strip', () => { const w = named(/small\.html/); return w && w !== bar && w.isVisible() && w; });
+  assert.deepStrictEqual([strip.getBounds().width, strip.getBounds().height], least(2, 300));
+  await op('floatDo', { what: 'close' });
+  const ds = (await op('displays')).value;
+  assert.ok(ds.length === screen.getAllDisplays().length && ds.some((d) => d.primary) && ds.every((d) => typeof d.id === 'string' && d.width > 0 && d.work.width > 0 && d.notch === null), JSON.stringify(ds));
+
   const pw = new BrowserWindow({ show: false, width: 420, height: 800, webPreferences: { preload: path.join(dir.replace(/[\\/]mesh$/, ''), 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, offscreen: true, backgroundThrottling: false } });
   await pw.loadFile(path.join(dir.replace(/[\\/]mesh$/, ''), 'phoneview.html'), { query: { kind: 'screen', title: 'Pixel' } });
   const v = { id: 5, kind: 'screen', app: '', title: 'Pixel', win: pw, size: { width: 1000, height: 2000 } };
@@ -275,6 +417,7 @@ async function run() {
   await js("UI.api.plugins({ do: 'open', known: [] })");
   const pl = await until('the Plugins window', () => BrowserWindow.getAllWindows().find((w) => /plugins-window/.test(w.webContents.getURL())));
   const pjs = (c) => pl.webContents.executeJavaScript(c);
+  await toInstalled(pl);
   await until('the plugin', () => pjs("!!document.querySelector('[data-key=\"on:full\"]')"));
   assert.ok(await pjs("document.getElementById('bar').hidden"));
   await pjs("document.querySelector('[data-key=\"on:full\"]').click()");
@@ -283,7 +426,7 @@ async function run() {
   await js("UI.goSection('general', 'Plugins & Modules')");
   await until('General says it too', () => js("(() => { const c = [...document.querySelectorAll('#page-general .sec-body > *')].find((x) => x.offsetParent); return /Restart/.test(c.textContent) && [...c.querySelectorAll('.btn')].some((b) => b.offsetParent && b.textContent === 'Restart'); })()"));
   await js("UI.go('p-full-main')");
-  await until('off', () => js("/Switch Full on/.test(document.getElementById('page-p-full-main').textContent)"));
+  await until('off', () => js("!document.querySelector('#page-p-full-main .plugin-power').checked && /Off/.test(document.querySelector('#page-p-full-main .card').textContent)"));
 
   // ---- loaded again with it off: nothing of it ----
   await load();

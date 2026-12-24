@@ -18,7 +18,7 @@ UI.tab({
     const { el, api } = UI;
     const t = (...args) => I18n.t(...args);
     const language = UI.select([
-      { value: 'en', label: '🇬🇧 English' }, { value: 'zh-CN', label: '🇨🇳 简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: '🇷🇺 Русский' }, { value: 'tr', label: '🇹🇷 Türkçe' }, { value: 'pt-BR', label: '🇧🇷 Português (Brasil)' }, { value: 'de', label: '🇩🇪 Deutsch' }, { value: 'es', label: '🇪🇸 Español' }, { value: 'he', label: '🇮🇱 עברית' }, { value: 'pl', label: '🇵🇱 Polski' }, { value: 'pa', label: '🇮🇳 ਪੰਜਾਬੀ' }, { value: 'it', label: '🇮🇹 Italiano' },
+      { value: 'en', label: '🇬🇧 English' }, { value: 'zh-CN', label: '🇨🇳 简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: '🇷🇺 Русский' }, { value: 'tr', label: '🇹🇷 Türkçe' }, { value: 'pt-BR', label: '🇧🇷 Português (Brasil)' }, { value: 'de', label: '🇩🇪 Deutsch' }, { value: 'es', label: '🇪🇸 Español' }, { value: 'he', label: '🇮🇱 עברית' }, { value: 'pl', label: '🇵🇱 Polski' }, { value: 'pa', label: '🇮🇳 ਪੰਜਾਬੀ' }, { value: 'it', label: '🇮🇹 Italiano' }, { value: 'uk', label: '🇺🇦 Українська' }, { value: 'si', label: '🇱🇰 සිංහල' },
     ], (v) => api.setLanguage(v));
     language.set(I18n.locale);
     const PERMS = [
@@ -53,6 +53,7 @@ UI.tab({
     const hideSw = UI.switch((v) => api.setApp({ hideFromShares: v }), { label: t('Hide TwinDesk from screen shares') }); // shared/hideshare.js
     const lockAway = UI.lockAwayRow ? UI.lockAwayRow() : null; // shared/ui-near.js
     const lockSw = UI.switch((v) => api.setApp({ lockTogether: v }), { label: t('Lock together') }); // #322, shared/locksync.js
+    const notices = UI.noticeRows ? UI.noticeRows() : null;
     const hudSw = UI.switch((v) => api.setApp({ hud: v }), { label: t('Show a popup when switching') });
     // Wake this Mac from the other computer; the Share menu entry.
     const wakeSw = UI.switch((v) => api.setWakeOnLan(v), { label: t('Wake from the network') });
@@ -94,7 +95,7 @@ UI.tab({
     // Theme and accent colour (shared/look.js, shared/ui-look.js).
     const styleRow = UI.styleRow((v) => api.setLook({ style: v })); // Glass or Simple (shared/ui-glass.css)
     const themeRow = UI.themeRow((v) => api.setLook({ theme: v }));
-    const accentRow = UI.accentRow((v) => api.setLook({ accent: v }));
+    const accentRow = UI.accentRow((v) => api.setLook(v));
     // Its sections listed on the left, the one that is open beside them; Permissions first.
     // Advanced: how input travels (shared/inputlane.js). UDP (tdv2, the default): moves on their own
     // lane beside the session. TCP (tdv1): everything on the session. Read at startup, so Restart shows.
@@ -124,6 +125,7 @@ UI.tab({
     debugPill.hidden = true;
     const debugCard = UI.card(t('Debug'), [UI.row(t('Debug'), t('Status, logs, screenshots and diagnostics of any device'), [debugPill, debugBtn])]);
     debugCard.hidden = true;
+    const autoRow = UI.autoPhoneRow ? UI.autoPhoneRow() : null; // Connect to a paired phone when it's nearby (shared/ui-home.js)
     const sections = UI.sections([ // and what plugins add (shared/ui-plugins.js)
       UI.card(t('Permissions'), [
         ...perms.map((x) => x.row),
@@ -131,6 +133,7 @@ UI.tab({
       ]),
       UI.card(t('Startup'), [
         UI.row(t('Open at login'), '', [loginSw]),
+        ...(autoRow ? [autoRow] : []),
         ...(UI.startRow ? [UI.startRow()] : []), // Open TwinDesk to: Home or Connection (shared/ui-home.js)
         UI.row(t('Keep the display awake'), '', [awakeSeg.el]),
         UI.row(t('Lock together'), t('This computer locks when another connected computer locks, and the other way round. On each computer'), [lockSw]),
@@ -148,6 +151,7 @@ UI.tab({
         accentRow,
         UI.arrangeRow ? UI.arrangeRow() : null,
         UI.row(t('Show a popup when switching'), t('When the mouse and keyboard move between devices'), [hudSw]),
+        ...(notices ? notices.rows : []), // New badges, Update reminders (shared/ui-new.js)
         wallRow,
         media.el,
       ]),
@@ -180,13 +184,14 @@ UI.tab({
         protoSel.set(proto);
         protoRestart.hidden = proto === protoStart;
       }
-      styleRow.render(s.look && s.look.style);
+      styleRow.render(s.look);
       themeRow.render(s.look && s.look.theme);
       accentRow.render(s.look);
       sections.spy();
       media.update(s);
       engines.update(s);
       modules.update(s);
+      if (autoRow) autoRow.update(s);
       wallSw.set(!s.phone || !s.phone.settings || s.phone.settings.wallpaper !== false);
       const ov = (s.ui && s.ui.overview) || {};
       for (const k of Object.keys(partSw)) partSw[k].set(ov[k] !== false);
@@ -212,6 +217,7 @@ UI.tab({
         lockSw.set(s.app.lockTogether === true);
       hideSw.set(s.app.hideFromShares === true);
         hudSw.set(s.app.hud !== false);
+        if (notices) notices.set(s);
         pingSw.set(s.app.keepPinging === true);
         apiRow.hidden = !s.localApi;
         notifyCmd = s.localApi && s.localApi.on && s.localApi.notify ? (/\s/.test(s.localApi.notify) ? `"${s.localApi.notify}"` : s.localApi.notify) : '';

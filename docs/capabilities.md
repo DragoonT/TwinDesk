@@ -80,7 +80,7 @@ and start only when the other side answers.
 | Message | Feature | An app without it |
 |---|---|---|
 | `drive.hello {v: 1}` | TwinDesk Drive or Shared folders ([drive.md](drive.md)), both sides switched on | ignores it, so Drive never starts |
-| `phone.info` caps `drive` | an Android phone that can keep TwinDesk Drive and Shared folders in sync ([drive.md](drive.md)); computers keep its id in `settings.drive.phones` | the phone gets no Drive message and browses shared folders |
+| `phone.info` caps `drive` | a phone (Android, iPhone or iPad) that can keep TwinDesk Drive and Shared folders in sync ([drive.md](drive.md)); computers keep its id in `settings.drive.phones` | the phone gets no Drive message and browses shared folders |
 | `drive.folders {v: 1, list}` | from a phone: it can keep these folders in sync | without `v`, a phone's list is ignored |
 | `drive.folders {list}` (after `drive.hello`) | Shared folders, each with its own devices ([drive.md](drive.md)) | an older app never sends it and is never sent a folder's `f` messages; only the main folder syncs with it |
 | `audio.outs {outs, route, lat}` (receiver to sender, while the sender's sound plays there) | Audio › the mixer: the receiver's speakers, the route it keeps for that sender and the delay heard (`shared/sound-route.js`) | an older receiver never sends it: the sender's mixer shows that computer with no speakers to pick, and its sound plays on its default speaker, as before |
@@ -124,8 +124,9 @@ Each is switched on by a field the computer sends; the messages themselves are d
 | `phone.info` (phone to computer) | `caps` | `mirror.native`: the phone can share its own screen without wireless debugging | the Screen page offers mirroring in Limited mode |
 | `phone.info` (phone to computer) | `caps` | `dnd`: it says when it's in Do Not Disturb (`dnd: true/false`) | Notifications > Follow the phone's Do Not Disturb; without it the row says the phone needs an update |
 | `phone.info` (phone to computer) | `caps` | `near`: it can tell near from away ([phone-state.md](phone-state.md)) | General > Lock when the phone moves away |
-| `hub.state` (phone to computer) | `contacts: {on, perm}` | Contacts backup, allowed there or not | Messages > Back up contacts; without it the phone needs an update |
+| `hub.state` (phone to computer) | `contacts: {on, perm}` | Contacts backup, allowed there or not | Calls > settings > Back up contacts; without it the phone needs an update |
 | `phone.info` (TV to computer) | `caps` | `tv`: TwinDesk TV (`android-tv/`), a phone on the wire that takes only the screen, the sound, files and the cursor and keyboard | the computer shows it as a TV, with only those pages (below) |
+| `beacon` (phone) | `free: 1` while it is in no session, and it ignores an `invite` with `auto: 1` when it isn’t | the same, before it connects | General › Startup › Connect to a paired phone when it’s nearby ([autophone.js](../shared/autophone.js)) asks only a phone that says it; without it, Connect as before |
 | `beacon` (TV) | `tv: 1` | the same, before it connects | a TV icon in the computers' lists |
 | `beacon` (TV) | `ap: 1`, `phost` | the TV hosts phones (Connect with Android, `android-tv/.../Phones.kt`) | phones list it, as a TV |
 | `peer.info` (TV to phone) | `caps: ['tv', 'trackpad']` | a TV: no clipboard, notifications, screen or files yet | the phone shows only Overview, Connection and Remote (its trackpad) |

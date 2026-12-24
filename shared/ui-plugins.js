@@ -86,7 +86,7 @@
       const tops = [...box.querySelectorAll('.plugin-list')].map((x) => x.scrollTop);
       let cards = [];
       const error = failed || (r && r.error) || '';
-      if (r && r.on === false) cards = kind !== 'card' ? [said(t('Off. Switch {name} on in Plugins & Modules.', { name: plugin.name }))] : [];
+      if (r && r.on === false) cards = kind !== 'card' ? [said(kind === 'page' ? t('Off') : t('Off. Switch {name} on in Plugins & Modules.', { name: plugin.name }))] : [];
       else if (!r || (!r.running && !error)) cards = [said(t('Starting…'))];
       else cards = (r.cards || []).map((c) => card(c, heading)).filter(Boolean);
       if (!cards.length && heading && kind === 'general') cards = [said(t('Nothing here yet'))];
@@ -105,6 +105,30 @@
     if (heading) box.append(said(t('Starting…')), bad);
     watch(box, plugin.id, look);
     return box;
+  }
+
+  // On and off, in the page's header: the switch the Plugins window has. Asked for when the page comes into view.
+  function power(plugin, page) {
+    const head = page && page.querySelector('.page-head');
+    if (!head) return;
+    const show = (r) => {
+      if (!r || typeof r.on !== 'boolean') return;
+      sw.set(r.on);
+      const wait = page.querySelector('.plugin-sheet .hint'); // a page of its own html: behind its view
+      if (wait) wait.textContent = r.on ? t('Starting…') : t('Off');
+    };
+    const look = async () => show(await ask({ do: 'state', id: plugin.id }));
+    const sw = UI.switch(async (on) => {
+      const r = await ask({ do: 'set', id: plugin.id, on });
+      bad.set(r && r.ok ? '' : t((r && (r.why || r.error)) || 'That didn’t work'));
+      if (r && r.ok) bad.remove(); else head.after(bad);
+      look();
+    }, { label: plugin.name });
+    sw.set(true);
+    sw.el.classList.add('plugin-power');
+    head.append(sw.el);
+    const bad = UI.note('bad', '', { literal: true });
+    watch(head, plugin.id, look);
   }
 
   // A page of its own html: a view of its own over this window (shared/plugin-windows.js), kept where the page is and
@@ -141,14 +165,34 @@
     return box;
   }
 
+  // A page's own icon, drawn as TwinDesk's are: UI.icon() knows it by the page's id.
+  const drawings = new Map();
+  const plain = UI.icon;
+  UI.icon = (name, ...a) => {
+    const d = drawings.get(name);
+    if (!d) return plain(name, ...a);
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '6 6 52 52');
+    svg.style.strokeWidth = '4.6';
+    for (const [k, path] of Object.entries(d)) {
+      const x = document.createElementNS(NS, 'path');
+      x.setAttribute('d', path);
+      if (k === 'fill') { x.style.fill = 'currentColor'; x.style.stroke = 'none'; }
+      svg.append(x);
+    }
+    return svg;
+  };
+
   for (const plugin of list) {
     for (const p of plugin.pages || []) {
       const id = `p-${plugin.id}-${p.id}`;
+      if (typeof p.icon === 'object') { drawings.set(id, p.icon); p.icon = id; }
       FeatureArt.FREE.push(id); // there with nothing connected, and for every kind of device
       UI.TV_PAGES.push(id);
       UI.ALWAYS_PAGES.push(id);
       UI.tab({ id, plugin: plugin.id, title: p.title, desc: p.desc, icon: p.icon, color: p.color, order: 80,
-        build(body) { body.append(p.html ? sheet(plugin, p) : place(plugin, 'page', p.id, '')); } });
+        build(body, page) { body.append(p.html ? sheet(plugin, p) : place(plugin, 'page', p.id, '')); power(plugin, page); } });
     }
     for (const c of plugin.cards || []) {
       if (c.page === 'general') continue;
@@ -159,7 +203,7 @@
           const render = build.call(this, body, page);
           try {
             const box = place(plugin, 'card', c.id, c.title);
-            const tabs = c.tab && body.querySelector('.tabbed');
+            const tabs = c.tab && body.querySelector('.tabbed, .sections');
             if (!(tabs && tabs.add && tabs.add(c.tab, box))) body.append(box);
           } catch (e) { console.error(`plugin ${plugin.id}:`, e); }
           return render;
