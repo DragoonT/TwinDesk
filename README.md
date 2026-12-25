@@ -2,7 +2,7 @@
   <img src=".github/assets/icon.png" width="112" alt="TwinDesk icon">
 </p>
 
-<h1 align="center"><a href="https://twin-desk.vercel.app">TwinDesk</a></h1>
+<h1 align="center"><a href="https://twindesk.org">TwinDesk</a></h1>
 
 <p align="center">
   <b>Your Mac, PC, Linux box, Android phone and iPhone, working as one desk.</b><br>
@@ -47,7 +47,7 @@
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="docs/guide/README.md"><b>User guide</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
-  <a href="https://twin-desk.vercel.app"><b>Website</b></a>
+  <a href="https://twindesk.org"><b>Website</b></a>
 </p>
 
 <p align="center">
@@ -701,7 +701,7 @@ a sleeping computer with Wake-on-LAN.
 | **General** | Appearance (Glass, Simple or a theme, light or dark, accent), language, Plugins & Modules, Arrange, Tailscale, permissions, the tour |
 
 Every page but General, About, Connection, Overview and Plugins can be switched off in **General › Plugins & Modules**,
-and **search** (<kbd>⌘K</kbd>, <kbd>Ctrl+K</kbd>) finds any setting by what it does.
+and **search** (<kbd>⌘K</kbd>, <kbd>Ctrl+K</kbd>) finds any setting by what it does, and runs TwinDesk's commands.
 
 <a name="mesh"></a>
 
