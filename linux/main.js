@@ -198,6 +198,7 @@ let phoneServer = null; // the phones' session (PhoneLink), for features loaded 
 let sshd = null;
 let apps = null;
 let pcApps = null;
+let kdeMoves = null;
 let peerApps = null;
 let pendingMacApp = null; // {id, until}: opened once the Mac connects (2 min)
 let wired = null; // wired.js, with the phone
@@ -417,6 +418,7 @@ function start() {
     hud.show(on ? 'linkOn' : 'linkOff', { key: on ? 'Cursor sharing on' : ble ? 'Cursor sharing off over Bluetooth' : 'Cursor sharing off' }, sub);
   };
   kvm.onWhere = (mode) => { // the switching popup
+    kdeMoves?.modeChanged();
     const name = peerName();
     if (mode === 'driving') hud.show('away', { key: kvm.keyboardOnly ? 'Typing on {name}' : 'Using {name}', vars: { name } });
     else if (mode === 'driven') hud.show('driven', { key: '{name} is using {me}', vars: { name, me: device.name } });
@@ -488,7 +490,14 @@ function start() {
   vdd.check(); // Extend: can this desktop add a virtual monitor? (and one left on by a crash goes)
   apps = new Apps({ link, allowed: () => settings.macApps.on, getLanguage: () => i18n.locale, getMonitor: () => screen.win, popup: (kind, text) => hud.show(kind, text), peerName, onChange: pushState, onWatch: () => screen.policy() });
   screen.apps = apps;
-  pcApps = new PcApps({ link, helper, sender, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState });
+  if (require('../shared/edition.js').fullKvm() && process.env.XDG_SESSION_TYPE === 'wayland' &&
+      require('fs').existsSync(path.join(__dirname, './kde/kde-capture'))) { // built apart (kde/build.sh): not there, nothing is loaded
+    kdeMoves = require('./kde/moves').create({
+      window: () => mainWin,
+      kvm, helper, settings, apps: () => pcApps, peers: () => peerApps, onChange: pushState,
+    });
+  }
+  pcApps = new PcApps({ kdeMoves, link, helper, sender, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState });
   peerApps = new PeerApps({ link, settings, popup: (kind, text) => hud.show(kind, text), peerName, onChange: pushState });
   // Apps › Move windows: a window grabbed with the move key crossed with the pointer. A
   // copy of the other computer's window goes home there (peerapps.js); one of this PC's goes over (pcapps.js).
@@ -992,6 +1001,7 @@ function loadHub() {
     send: (paths, batch) => !!(fileDrop && fileDrop.sendBatch(paths, 'send', batch)), // Files: into a folder on the phone
     choose: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openFile', 'multiSelections'] }) // files only: with folders too it picks only folders here
       .then((r) => (r.canceled ? [] : r.filePaths)),
+    callSound: { adb: phone && phone.bridge.adb, serial: () => { const b = phone && phone.bridge; return (b && b.state === 'ready' && b.serial) || null; } }, // a call's sound over the connection (shared/callsound.js)
     tether: { adb: phone && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../shared/phonenet.js').systemProxy({ run: require('../shared/phonenet.js').runSync }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
     // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
@@ -1536,7 +1546,8 @@ function buildState() {
     files: { ...settings.files, ...fileDrop.view(), transfers: fileQueue ? fileQueue.view : [], recent: fileRecv ? fileRecv.recent : [], received: receivedDir(settings, app.getPath('downloads')), smb: smb.view(), incoming: fileRecv.view(), drag: kvm.dragRecv.view(), macDrags: kvm.peerDrags, clip: fileClip.view(), session: session.type },
     terminal: { ...settings.terminal, ...(terminal ? terminal.view() : { status: 'off', message: '', command: 'ssh twindesk' }), installedKey: undefined, installedKeys: undefined, server: sshd.view() },
     apps: link.peerOs === P.OS.MAC ? apps.view() : peerApps.view(), // a PC's or Linux computer's apps come through peerapps.js
-    pcApps: pcApps.view(),
+    pcApps: { ...pcApps.view(), kdeMoves: !!kdeMoves?.component.ready,
+      kwin: kdeMoves?.component.view(), kdeError: kdeMoves?.error || '' },
     macApps: settings.macApps,
     notifs: { ...settings.notifs, ...notifs.view() },
     history: historyKeeper ? historyKeeper.view() : null,
@@ -1709,7 +1720,7 @@ function createMainWindow(tab) {
       sandbox: true,
     },
   });
-  mainWin.loadFile(path.join(__dirname, 'app.html'), { query: { language: i18n.locale, look: Look.style(settings.ui.style), off: Mods.offQuery({ off: modulesAtStart }), ...(plugins && plugins.query()) } });
+  mainWin.loadFile(path.join(__dirname, 'app.html'), { query: { language: i18n.locale, look: Look.style(settings.ui.style), backdrop: Look.backdrop(settings.ui.backdrop), off: Mods.offQuery({ off: modulesAtStart }), ...(plugins && plugins.query()) } });
   const win = mainWin;
   let shown = false;
   const show = () => {
@@ -1890,6 +1901,7 @@ app.on('before-quit', () => {
   if (discovery) discovery.stop();
   if (pcScreen) pcScreen.shutdown();
   if (pcApps) pcApps.shutdown();
+  kdeMoves?.shutdown();
   if (peerApps) peerApps.shutdown();
   desktopApps.shutdown();
   if (notifs) notifs.shutdown();

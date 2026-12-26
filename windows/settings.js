@@ -272,6 +272,7 @@ function normalize(s) {
       appDensity: [100, 85, 75, 66].includes(ph.appDensity) ? ph.appDensity : 100, // Phone › App size: an app window's dpi, in % (phoneview.js openApp, #437)
       input: ph.input === 'phone' ? 'phone' : 'adb', // the mouse and keyboard through adb, or the phone's Accessibility service
       inputPicked: bool(ph.inputPicked, false), // not picked: automatic (phone-bridge.js inputMode)
+      tvAdb: bool(ph.tvAdb, false), // Phone › Control TVs through ADB (Multi-device: mesh/phone-bridge.js tvAdb)
       // The screen and the sound: through wireless debugging or the phone itself (shared/phonemodes.js)
       mirror: ['adb', 'native'].includes(ph.mirror) ? ph.mirror : 'auto',
       soundVia: ['adb', 'native'].includes(ph.soundVia) ? ph.soundVia : 'auto',
@@ -302,6 +303,7 @@ function normalize(s) {
     hub: {
       calls: bool(hub.calls, false), messages: bool(hub.messages, false), media: bool(hub.media, false), files: bool(hub.files, false),
       callAudio: bool(hub.callAudio, true), btDevices: btDevices(hub.btDevices),
+      callVia: ['auto', 'bt', 'link'].includes(hub.callVia) ? hub.callVia : 'auto', // the calls' sound: Bluetooth, TwinDesk's connection, or whichever there is (shared/phonehub.js)
       callPause: bool(hub.callPause, false), // pause what plays here during a call (shared/callpause.js)
       // Shared folders (shared/foldershare.js), both ways, off until switched on.
       shareMount: bool(hub.shareMount, false), shareServe: bool(hub.shareServe, false), shareFolder: typeof hub.shareFolder === 'string' ? hub.shareFolder.slice(0, 1000) : '',
@@ -315,7 +317,7 @@ function normalize(s) {
     setup: { skipped: Array.isArray(setup.skipped) ? setup.skipped.filter((x) => typeof x === 'string').slice(0, 10) : [], done: bool(setup.done, Array.isArray(setup.skipped) && setup.skipped.length > 0) },
     // overview: what Overview shows (General › Overview), each on unless switched off.
     ui: { tab: OLD_TABS[ui.tab] || (TABS.includes(ui.tab) || PLUGIN_TAB.test(ui.tab) ? ui.tab : 'overview'), overview: overviewParts(ui.overview), chats: bool(ui.chats, false), language: savedLanguage(ui.language),
-      style: Look.style(ui.style), theme: Look.theme(ui.theme), accent: Look.accent(ui.accent), themeAccent: Look.themeAccent(ui.themeAccent) }, // General › Appearance (shared/look.js)
+      style: Look.style(ui.style), theme: Look.theme(ui.theme), accent: Look.accent(ui.accent), themeAccent: Look.themeAccent(ui.themeAccent), backdrop: Look.backdrop(ui.backdrop) }, // General › Appearance (shared/look.js)
     windows: s.windows && typeof s.windows === 'object' ? s.windows : {},
     modules: require('../shared/modules.js').normalize(s.modules), // General › Modules
     deckOff: s.deckOff === true, // the Deck page's switch

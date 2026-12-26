@@ -190,6 +190,7 @@ let terminal = null;
 let sshd = null;
 let apps = null;
 let pcApps = null;
+let kdeMoves = null;
 let peerApps = null;
 let pendingMacApp = null; // {id, until}: opened once the Mac connects (2 min)
 let wired = null; // wired.js, with the phone
@@ -376,6 +377,7 @@ function start() {
     hub, FileDrop, settings, outboxFile: path.join(app.getPath('userData'), 'outbox.json'),
     make: (scoped, id, outbox) => new FileDrop({ link: scoped, settings, outbox, tx: transfers.tx, sends: () => consent.get(id, 'files', 'out'), onProgress: () => { screen.sendDropProgress(fillAll(fileDrop.view())); pushState(); } }),
   });
+  fileDrop.tx = transfers.tx; // for plugins: the transfers event
   screen.fileDrop = fileDrop;
   // Monitor 2 open and showing nothing follows a device that starts sharing (#256: a PC driving this one
   // shared its Extend screen while another device was selected, and nothing came).
@@ -535,6 +537,7 @@ function start() {
     hud.show(on ? 'linkOn' : 'linkOff', { key: on ? 'Cursor sharing on' : ble ? 'Cursor sharing off over Bluetooth' : 'Cursor sharing off' }, sub);
   };
   kvm.onWhere = (mode) => { // the switching popup
+    kdeMoves?.modeChanged();
     // The device the pointer is with (the input peer, docs/mesh-graph.md), not the selected one.
     const p = kvm.partner ? hub.sessions.get(kvm.partner) : null;
     const name = p ? p.displayName() : peerName();
@@ -642,11 +645,19 @@ function start() {
   // Apps from this computer and Move windows: a PcApps per device, each on its own link and sender
   // (shared/papps-mesh.js pcAppsSet), so windows go to several devices at once and each lists and opens this
   // computer's apps itself (#313).
+  if (require('../../shared/edition.js').fullKvm() && process.env.XDG_SESSION_TYPE === 'wayland' &&
+      require('fs').existsSync(path.join(__dirname, '../kde/kde-capture'))) { // built apart (kde/build.sh): not there, nothing is loaded
+    kdeMoves = require('../kde/moves').create({
+      window: () => mainWin,
+      kvm, helper, settings, apps: () => pcApps, peers: () => peerApps, onChange: pushState,
+    });
+  }
   let appSenders = 0;
   pcApps = require('../../shared/papps-mesh.js').pcAppsSet({
     hub,
-    empty: () => ({ allow: false, macAccepts: false, open: 0, streaming: 0, moved: 0, moveWindows: settings.pcApps.moveWindows, moveKey: settings.pcApps.moveKey, hidden: settings.pcApps.hidden || [], message: '' }),
+    empty: () => ({ wayland: session.type === 'wayland', allow: false, macAccepts: false, open: 0, streaming: 0, moved: 0, moveWindows: settings.pcApps.moveWindows, moveKey: settings.pcApps.moveKey, hidden: settings.pcApps.hidden || [], message: '' }),
     make: (l, pid) => new PcApps({
+      kdeMoves,
       link: l, allows: () => consent.get(pid, 'apps', 'out'), helper, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState,
       sender: new (require('./sender'))(l, 500000000 + 1000000 * ++appSenders), // its windows' rtc2 sessions, numbered apart from the screens'
     }),
@@ -1103,6 +1114,7 @@ function loadHub() {
     send: (paths, batch) => !!(fileDrop && fileDrop.sendBatch(paths, 'send', batch)), // Files: into a folder on the phone
     choose: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openFile', 'multiSelections'] }) // files only: with folders too it picks only folders here
       .then((r) => (r.canceled ? [] : r.filePaths)),
+    callSound: { adb: phone && phone.bridge.adb, serial: () => { const b = phone && phone.bridge; const c = b && b.server && b.server.current; return (b && b.state === 'ready' && c && hubLink.current && c.deviceId === hubLink.current.deviceId && b.serial) || null; } }, // a call's sound over the connection (shared/callsound.js)
     tether: { adb: phone && phone.bridge && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../../shared/phonenet.js').systemProxy({ run: require('../../shared/phonenet.js').runSync }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
     // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
@@ -1719,7 +1731,8 @@ function buildState() {
       unit: (id) => { const u = terminal.byId.get(id); return u ? { ready: u.status === 'ready', why: u.status } : null; },
     }),
     apps: link.peerOs === P.OS.MAC ? apps.view() : peerApps.view(), // a PC's or Linux computer's apps come through peerapps.js
-    pcApps: pcApps.view(),
+    pcApps: { ...pcApps.view(), kdeMoves: !!kdeMoves?.component.ready,
+      kwin: kdeMoves?.component.view(), kdeError: kdeMoves?.error || '' },
     macApps: settings.macApps,
     notifs: { ...settings.notifs, ...notifs.view() },
     phoneMedia: nowPlaying ? nowPlaying.view : null,
@@ -2154,6 +2167,7 @@ app.on('before-quit', () => {
   if (discovery) discovery.stop();
   if (pcScreen) pcScreen.shutdown();
   if (pcApps) pcApps.shutdown();
+  kdeMoves?.shutdown();
   if (peerApps) peerApps.shutdown();
   desktopApps.shutdown();
   if (notifs) notifs.shutdown();
